@@ -2,46 +2,40 @@
 
 #include "dragdrop.h"
 #include "ui.h"
+#include <climits>
 
 namespace rd {
-
 namespace {
+constexpr UINT kMsgDragDone = WM_APP + 1;
+constexpr double kShadow = 20, kPad = 24;
+constexpr int kFileHit = 10;
 
-constexpr double kPi = 3.14159265358979323846;
-constexpr UINT kMsgDragDone = WM_APP + 1;   // from the practice picture's drag thread
-constexpr int kSteps = 4;
+bool Inside(D2D1_RECT_F r, double x, double y)
+{
+    return r.right > r.left && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
 
-struct Step {
-    const wchar_t* title;
-    const wchar_t* line;
-};
-
-// Steps 0 and 1 move on by themselves as they're done; 2 and 3 wait for Next / Done.
-const Step kStep[kSteps] = {
-    { L"Pick up the picture", L"Press and hold on the picture at the left, then move the mouse a little. Keep holding." },
-    { L"Drop it on Rotate", L"Keep holding. Move onto Rotate (it glows) and let go." },
-    { L"Here's your new picture", L"Saved next to the original, as a new file. The card at the bottom right has Open and Show in folder." },
-    { L"Two wheels: Tools and Convert", L"Tools changes the file: rotate, crop, resize… Convert changes its type: PNG, PDF, ZIP… Space or Tab switches." },
-};
-
-// The card, DIPs.
-constexpr double kW = 680, kH = 216, kPad = 22, kShadow = 24;
-constexpr double kTileW = 108, kTileH = 80;                  // the practice picture
-constexpr double kStageW = 188, kStageH = 136;               // the demo, top right
-constexpr double kBtnH = 32;
-
-double Ease(double t) { t = std::clamp(t, 0.0, 1.0); return t * t * (3 - 2 * t); }
-double Span(double t, double a, double b) { return std::clamp((t - a) / (b - a), 0.0, 1.0); }
-double Lerp(double a, double b, double t) { return a + (b - a) * t; }
-
+void Reveal(const wstring& path)
+{
+    PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(path.c_str());
+    if (pidl) { SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0); ILFree(pidl); }
+}
 }  // namespace
 
-Tour::Tour() {}
 Tour::~Tour() { if (hwnd_) DestroyWindow(hwnd_); }
 
-void Tour::Start(TourSignals signals)
+void Tour::Start(TourSignals signals, const wstring& practice, bool pdf)
 {
+    // A second request must not replace the file while its OLE drag is still in flight.
+    if (draggingFile_) return;
     sig_ = std::move(signals);
+    practice_ = practice;
+    pdf_ = pdf;
+    flow_.Reset();
+    output_.clear();
+    error_.clear();
+    clickedFile_ = spaceEarly_ = resultOpened_ = false;
+    hover_ = 0;
     if (!hwnd_) {
         WNDCLASSW wc{};
         wc.lpfnWndProc = WndProc;
@@ -49,82 +43,135 @@ void Tour::Start(TourSignals signals)
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = L"RodaTour";
         RegisterClassW(&wc);
-        // Topmost and never focused, so the drags it asks for work as usual underneath.
-        hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"Roda tour", WS_POPUP,
-                                0, 0, 1, 1, nullptr, nullptr, wc.hInstance, this);
+        // Never take keyboard focus away from Explorer or the file drag.
+        hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                               wc.lpszClassName, L"Roda tour", WS_POPUP, 0, 0, 1, 1,
+                               nullptr, nullptr, wc.hInstance, this);
         if (!hwnd_) return;
     }
-    POINT at = CursorPos();
-    scale_ = ScaleAt(at);
-    surf_.SetScale(scale_);
-    Mon mon = MonitorOf(at);
-    int w = int(std::lround((kW + 2 * kShadow) * scale_)), h = int(std::lround((kH + 2 * kShadow) * scale_));
-    int x = mon.work.left + (mon.work.right - mon.work.left - w) / 2, y = mon.work.bottom - h - int(8 * scale_);
-    frame_ = { x, y, x + w, y + h };
-    surf_.Resize(w, h);
-    if (ReducedMotion()) fade_.Set(1); else { fade_.Set(0); fade_.Ease(1, 0.25, Curve::EaseOut); }
-    Go(0);
-    SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+    home_ = CursorPos();
+    Layout(false);
+    if (ReducedMotion()) fade_.Set(1);
+    else { fade_.Set(0); fade_.Ease(1, 0.2, Curve::EaseOut); }
     Draw();
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-    token_++;
-    if (onGuide) onGuide(L"tool.rotate");   // no options panel: the result comes at once
+    ++token_;
+    Changed();
     Poll();
-    Log(L"tour: started");
+    Log(L"tour: practice %s to DOCX", pdf ? L"PDF" : L"text file");
 }
 
 void Tour::End()
 {
-    if (!hwnd_) return;
-    token_++;
+    if (!active()) return;
+    ++token_;
+    pressFile_ = false;
+    if (GetCapture() == hwnd_) ReleaseCapture();
     ShowWindow(hwnd_, SW_HIDE);
     surf_.Release();
-    if (onGuide) onGuide(nullptr);
-    Log(L"tour: finished at step %d", step_ + 1);
+    if (onGuide) onGuide(nullptr, false);
+    Log(L"tour: %s", flow_.step == Step::Success ? L"practice completed" : L"closed before completion");
     if (onFinished) onFinished();
 }
 
-void Tour::Go(int step)
+bool Tour::IsPractice(const std::vector<wstring>& paths) const
 {
-    if (step >= kSteps) { End(); return; }
-    if (step != step_ || step == 0) Log(L"tour: step %d", step + 1);
-    step_ = step;
-    doneAt_ = -1;
-    stepAt_ = Now();
-    closedPolls_ = 0;
-    made_ = false;
-    if (hint_ != Again) hint_ = Plain;
-    startWheels_ = sig_.wheels ? sig_.wheels() : 0;
-    startChoices_ = sig_.choices ? sig_.choices() : 0;
-    if (step <= 1) startResults_ = sig_.results ? sig_.results() : 0;   // counted from before the drop: a quick job may finish before "Here it is"
+    return active() && paths.size() == 1 && SamePath(paths[0], practice_);
+}
+
+void Tour::JobStarted(int id, const Job& job)
+{
+    if (!IsPractice(job.inputs) || job.op != L"to.docx" || !flow_.Started(id)) return;
+    error_.clear();
+    Changed();
+}
+
+void Tour::JobChanged(const JobState& job)
+{
+    if (!active()) return;
+    TourFlow::Result result;
+    if (job.phase == JobState::Done) result = TourFlow::Result::Done;
+    else if (job.phase == JobState::Failed) result = TourFlow::Result::Failed;
+    else if (job.phase == JobState::Cancelled) result = TourFlow::Result::Cancelled;
+    else return;
+    if (!flow_.Finished(job.id, result)) return;
+    output_ = job.out;
+    error_ = job.phase == JobState::Cancelled ? L"The conversion was cancelled. Your original file is still safe." : job.error;
+    if (flow_.step == Step::Success && output_.empty()) {
+        flow_.step = Step::Failed;
+        error_ = L"The conversion did not return a file. Please try again.";
+    }
+    Changed();
+}
+
+bool Tour::HasFile() const { return flow_.step == Step::PickUp || flow_.step == Step::Space; }
+
+void Tour::Changed()
+{
+    bool compact = flow_.step == Step::Convert || flow_.step == Step::Choose || flow_.step == Step::Working;
+    Layout(compact);
+    if (onGuide) onGuide(flow_.step == Step::Choose ? L"to.docx" : nullptr, flow_.step == Step::Convert);
     dirty_ = true;
     RequestFrame();
+    Log(L"tour: instruction %d", int(flow_.step));
 }
 
 void Tour::Poll()
 {
     if (!active()) return;
-    // A few times a second, only while the card is up: the hints answer what's happening.
-    auto setHint = [&](Hint h) { if (h != hint_) { hint_ = h; hintAt_ = Now(); dirty_ = true; RequestFrame(); } };
-    bool dragging = sig_.dragging && sig_.dragging(), open = sig_.wheelOpen && sig_.wheelOpen();
-    if (doneAt_ >= 0) {
-        if (Now() - doneAt_ > (step_ == 0 ? 0.2 : 0.9)) { fromWheel_ = step_ == 0; Go(step_ + 1); }
-    } else if (step_ == 0) {
-        if (sig_.wheels() > startWheels_) { doneAt_ = Now(); hint_ = Plain; dirty_ = true; RequestFrame(); }
-        else if (dragging) setHint(Holding);
-        else if (GetAsyncKeyState(VK_SPACE) & 0x8000) setHint(SpaceTooSoon);   // read only while this step asks for Space
-        else if (hint_ == Holding) setHint(Plain);   // let go before the wheel
-    } else if (step_ == 1) {
-        if (sig_.choices() > startChoices_) { doneAt_ = Now(); dirty_ = true; RequestFrame(); }
-        else if (sig_.stranded && sig_.stranded()) setHint(Stranded);
-        else if (fromWheel_ && !open && ++closedPolls_ >= 2) { hint_ = Again; Go(0); }   // closed with nothing chosen: try again
-        else if (open) closedPolls_ = 0;
-    } else if (step_ == 2) {
-        if (!made_ && sig_.results() > startResults_) { made_ = true; dirty_ = true; RequestFrame(); }
+    Step before = flow_.step;
+    bool early = spaceEarly_;
+    bool dragging = draggingFile_ || (sig_.dragging && sig_.dragging());
+    bool open = sig_.wheelOpen && sig_.wheelOpen();
+    flow_.Observe(dragging, open, sig_.converting && sig_.converting());
+    // Space is checked only on the first instruction, never outside the tour.
+    spaceEarly_ = flow_.step == Step::PickUp && (GetAsyncKeyState(VK_SPACE) & 0x8000);
+    if (flow_.step != before) { clickedFile_ = false; Changed(); }
+    else if (early != spaceEarly_) { dirty_ = true; RequestFrame(); }
+    // Released early? The next instruction changes from "drop" to "click" without resetting progress.
+    if (open) { dirty_ = true; RequestFrame(); }
+    uint32_t token = token_;
+    After(0.15, [this, token] { if (token == token_) Poll(); });
+}
+
+void Tour::Layout(bool compact)
+{
+    compact_ = compact;
+    RECT wheel{};
+    bool avoid = compact && sig_.wheelOpen && sig_.wheelOpen() && sig_.wheelBounds;
+    if (avoid) wheel = sig_.wheelBounds();
+    POINT at = avoid ? POINT{ (wheel.left + wheel.right) / 2, (wheel.top + wheel.bottom) / 2 } : home_;
+    Mon mon = MonitorOf(at);
+    scale_ = ScaleAt(at);
+    double available = (mon.work.right - mon.work.left) / scale_;
+    width_ = std::min(compact ? (available < 800 ? 280.0 : 360.0) : 540.0, available - 2 * kShadow - 16);
+    height_ = compact ? 242 : (flow_.step == Step::Success && width_ < 500 ? 374 : 326);
+    int w = int(std::lround((width_ + 2 * kShadow) * scale_));
+    int h = int(std::lround((height_ + 2 * kShadow) * scale_));
+    int gap = int(8 * scale_);
+    int x = mon.work.left + gap, y = mon.work.top + (mon.work.bottom - mon.work.top - h) / 2;
+    if (avoid) {
+        POINT candidates[] = {
+            { wheel.left - w - gap, (wheel.top + wheel.bottom - h) / 2 },
+            { wheel.right + gap, (wheel.top + wheel.bottom - h) / 2 },
+            { (wheel.left + wheel.right - w) / 2, wheel.top - h - gap },
+            { (wheel.left + wheel.right - w) / 2, wheel.bottom + gap }
+        };
+        long long best = LLONG_MAX;
+        for (POINT p : candidates) {
+            p.x = std::clamp<LONG>(p.x, mon.work.left, std::max<LONG>(mon.work.left, mon.work.right - w));
+            p.y = std::clamp<LONG>(p.y, mon.work.top, std::max<LONG>(mon.work.top, mon.work.bottom - h));
+            long long overlap = std::max<LONG>(0, std::min<LONG>(p.x + w, wheel.right) - std::max(p.x, wheel.left)) *
+                                (long long)std::max<LONG>(0, std::min<LONG>(p.y + h, wheel.bottom) - std::max(p.y, wheel.top));
+            if (overlap < best) { best = overlap; x = p.x; y = p.y; }
+        }
     }
-    if (step_ != 0 && hint_ == Again) hint_ = Plain;
-    uint32_t t = token_;
-    After(0.2, [this, t] { if (t == token_) Poll(); });
+    x = std::clamp(x, int(mon.work.left), std::max(int(mon.work.left), int(mon.work.right) - w));
+    y = std::clamp(y, int(mon.work.top), std::max(int(mon.work.top), int(mon.work.bottom) - h));
+    frame_ = { x, y, x + w, y + h };
+    surf_.SetScale(scale_);
+    surf_.Resize(w, h);
+    SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
 }
 
 LRESULT CALLBACK Tour::WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -137,12 +184,8 @@ LRESULT CALLBACK Tour::WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
 
 int Tour::HitTest(double x, double y) const
 {
-    x -= kShadow;
-    y -= kShadow;
-    if (HasPicture() && x >= kPad && x <= kPad + kTileW && y >= kPad + 30 && y <= kPad + 30 + kTileH) return 4;
-    if (y < kH - kPad - kBtnH || y > kH - kPad) return 0;
-    if (x > kPad && x < kPad + 96) return 1;
-    if (x > kW - kPad - 112 && x < kW - kPad) return 2;
+    if (HasFile() && Inside(fileBox_, x, y)) return kFileHit;
+    for (int i = 1; i <= 5; ++i) if (Inside(buttons_[i], x, y)) return i;
     return 0;
 }
 
@@ -152,290 +195,216 @@ LRESULT Tour::Handle(UINT m, WPARAM w, LPARAM l)
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
         case WM_MOUSEMOVE: {
             if (!tracking_) { TRACKMOUSEEVENT t{ sizeof t, TME_LEAVE, hwnd_, 0 }; tracking_ = TrackMouseEvent(&t) != FALSE; }
-            if (pressTile_) {
+            if (pressFile_) {
                 POINT p = CursorPos();
                 if (std::abs(p.x - pressAt_.x) > GetSystemMetrics(SM_CXDRAG) || std::abs(p.y - pressAt_.y) > GetSystemMetrics(SM_CYDRAG)) {
-                    // The picture leaves the card as a real file drag, like one from Explorer.
-                    pressTile_ = false;
+                    pressFile_ = false;
                     ReleaseCapture();
-                    wstring png = practiceFile ? practiceFile() : L"";
-                    if (!png.empty()) { draggingTile_ = true; DragFileAsync(png, hwnd_, kMsgDragDone); Log(L"tour: practice picture picked up"); }
+                    if (!draggingFile_) {
+                        draggingFile_ = true;
+                        DragFileAsync(practice_, hwnd_, kMsgDragDone);
+                        Log(L"tour: practice file picked up");
+                    }
                 }
                 return 0;
             }
-            int h = HitTest(GET_X_LPARAM(l) / scale_, GET_Y_LPARAM(l) / scale_);
-            if (h != hover_) { hover_ = h; dirty_ = true; RequestFrame(); }
+            int hit = HitTest(GET_X_LPARAM(l) / scale_, GET_Y_LPARAM(l) / scale_);
+            if (hover_ != hit) { hover_ = hit; dirty_ = true; RequestFrame(); }
             return 0;
         }
-        case WM_MOUSELEAVE: tracking_ = false; if (!pressTile_) { hover_ = 0; dirty_ = true; RequestFrame(); } return 0;
-        case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, hover_ == 4 ? IDC_SIZEALL : hover_ ? IDC_HAND : IDC_ARROW)); return TRUE;
+        case WM_MOUSELEAVE: tracking_ = false; hover_ = 0; dirty_ = true; RequestFrame(); return 0;
+        case WM_SETCURSOR: SetCursor(LoadCursorW(nullptr, hover_ == kFileHit ? IDC_SIZEALL : hover_ ? IDC_HAND : IDC_ARROW)); return TRUE;
         case WM_LBUTTONDOWN:
-            if (HitTest(GET_X_LPARAM(l) / scale_, GET_Y_LPARAM(l) / scale_) == 4) { pressTile_ = true; pressAt_ = CursorPos(); SetCapture(hwnd_); }
-            return 0;
-        case WM_LBUTTONUP: {
-            if (pressTile_) {   // a click, not a drag: the picture in Explorer, to drag from there
-                pressTile_ = false;
-                ReleaseCapture();
-                if (onPractice) onPractice();
-                return 0;
+            if (HitTest(GET_X_LPARAM(l) / scale_, GET_Y_LPARAM(l) / scale_) == kFileHit && !draggingFile_) {
+                pressFile_ = true; pressAt_ = CursorPos(); SetCapture(hwnd_);
             }
-            int h = HitTest(GET_X_LPARAM(l) / scale_, GET_Y_LPARAM(l) / scale_);
-            if (h == 1) End();
-            else if (h == 2) { fromWheel_ = false; Go(step_ <= 1 ? kSteps - 1 : step_ + 1); }   // skipping the practice: on to the two wheels
             return 0;
-        }
-        case WM_CAPTURECHANGED: pressTile_ = false; return 0;
+        case WM_LBUTTONUP:
+            if (pressFile_) {
+                pressFile_ = false; ReleaseCapture(); clickedFile_ = true; dirty_ = true; RequestFrame();
+            } else Activate(HitTest(GET_X_LPARAM(l) / scale_, GET_Y_LPARAM(l) / scale_));
+            return 0;
+        case WM_CAPTURECHANGED: pressFile_ = false; return 0;
         case kMsgDragDone:
-            draggingTile_ = false;
-            Log(L"tour: practice drag ended (0x%08lx, effect %ld)", long(w), long(l));
-            dirty_ = true;
-            RequestFrame();
+            draggingFile_ = false;
+            if (FAILED(HRESULT(w)) && active()) {
+                flow_.step = Step::Failed;
+                error_ = L"Could not pick up the practice file. Choose Show file and drag it from Explorer, or try again.";
+                Changed();
+            }
+            dirty_ = true; RequestFrame();
             return 0;
+        case WM_CLOSE: End(); return 0;
     }
     return DefWindowProcW(hwnd_, m, w, l);
 }
 
-wstring Tour::HintText() const
+void Tour::Activate(int hit)
 {
-    switch (hint_) {
-        case Holding: return L"Good, you're holding it. Now press Space.";
-        case SpaceTooSoon: return L"Hold the mouse button down on the picture first, then press Space.";
-        case Again: return L"No problem. Pick the picture up again, then press Space.";
-        case Stranded: return L"No need to drag any more: just click Rotate on the wheel.";
-        default: break;
-    }
-    switch (step_) {
-        case 0: return L"Then press Space. The demo on the right shows how.";
-        case 1: return L"Space again switches to Convert, for other formats.";
-        case 2: return made_ ? L"✓ Done. Missed the card? Right-click the Roda icon near the clock → Recent." : L"Making it…";
-        default: return L"No dragging? Right-click files → Roda…, press Ctrl + Alt + R, or Choose files… in the tray menu.";
+    if (hit == 1) End();
+    else if (hit == 2 && flow_.step == Step::Success) {
+        auto result = INT_PTR(ShellExecuteW(nullptr, L"open", output_.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        resultOpened_ = result > 32;
+        if (!resultOpened_) error_ = L"No app could open this Word file. Use Show file to find it.";
+        dirty_ = true; RequestFrame();
+    } else if (hit == 3) Reveal(flow_.step == Step::Success ? output_ : practice_);
+    else if (hit == 4 && flow_.step == Step::Success) { End(); if (onChooseFiles) onChooseFiles(); }
+    else if (hit == 5 && flow_.step == Step::Failed) {
+        flow_.Reset(); error_.clear(); clickedFile_ = spaceEarly_ = false; Changed();
     }
 }
 
-// ---------------------------------------------------------------- drawing
+wstring Tour::Title() const
+{
+    switch (flow_.step) {
+        case Step::PickUp: return pdf_ ? L"Turn this PDF into a Word file" : L"Turn this text file into a Word file";
+        case Step::Space: return L"Keep holding. Tap Space.";
+        case Step::Convert: return L"Switch to Convert";
+        case Step::Choose: return draggingFile_ || (sig_.dragging && sig_.dragging()) ? L"Drop the file on DOCX" : L"Click DOCX on the wheel";
+        case Step::Working: return L"Creating your Word file…";
+        case Step::Success: return L"Your Word file is ready";
+        default: return L"Let's try that again";
+    }
+}
+
+wstring Tour::Instruction() const
+{
+    bool dragging = draggingFile_ || (sig_.dragging && sig_.dragging());
+    switch (flow_.step) {
+        case Step::PickUp: return L"Hold the left mouse button on the file below. Drag it out of this card and keep holding.";
+        case Step::Space: return L"With the mouse button still held, press Space once. The wheel opens beside your pointer.";
+        case Step::Convert: return dragging ? L"Press Space once more to see the file formats. Keep holding the mouse button." : L"You can continue without dragging. Click the highlighted Convert tab.";
+        case Step::Choose: return dragging ? L"Move onto the highlighted DOCX option, then release the mouse button." : L"DOCX is a Word document. Click the highlighted option to convert the practice file.";
+        case Step::Working: return L"Wait for this practice conversion to finish. Your original file is kept.";
+        case Step::Success: return L"You made a real document. Open it to check the text, or show it in its folder.";
+        default: return error_.empty() ? L"The conversion did not finish. Your original file is kept." : error_;
+    }
+}
+
+wstring Tour::Hint() const
+{
+    switch (flow_.step) {
+        case Step::PickUp:
+            if (spaceEarly_) return L"Pick up the file first, then press Space while holding it.";
+            if (clickedFile_) return L"Hold and move the file, rather than clicking and releasing.";
+            if (flow_.retry) return L"Nothing lost. Drag the file again to reopen the wheel.";
+            return pdf_ ? L"A safe practice PDF is included. Your own files are not used." : L"Lite uses a text sample. The Full version also works with PDFs.";
+        case Step::Space: return L"Keep the mouse button down until you reach DOCX.";
+        case Step::Convert: return L"Tools edits a file. Convert saves it as another file type.";
+        case Step::Choose: return L"DOCX = Word document. Your original stays unchanged.";
+        case Step::Working: return L"The new file will be saved beside the practice document.";
+        case Step::Success:
+            if (!error_.empty()) return error_;
+            return resultOpened_ ? L"Try your own file next: drag → Space → choose → release." : L"Drag → Space → Convert → DOCX. You can use the same steps with your files.";
+        default: return L"Choose Try again, or Show file to drag it from Explorer.";
+    }
+}
+
+void Tour::DrawFile(float x, float y, bool result)
+{
+    auto* rt = surf_.Target();
+    const Theme& th = CurrentTheme();
+    fileBox_ = RectF(x, y, 108, 112);
+    auto tile = D2D1::RoundedRect(fileBox_, 10, 10);
+    rt->FillRoundedRectangle(tile, surf_.Solid(th.button));
+    rt->DrawRoundedRectangle(tile, surf_.Solid(hover_ == kFileHit ? th.accent : th.edge), hover_ == kFileHit ? 2 : 1);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(x + 34, y + 13, 40, 49), 4, 4), surf_.Solid(th.glass | 0xFF000000));
+    DrawIcon(surf_, Icon::Form, D2D1::Point2F(x + 54, y + 38), 29, th.accent);
+    const wchar_t* ext = result ? L"DOCX" : pdf_ ? L"PDF" : L"TXT";
+    float tw = surf_.MeasureText(ext, 12, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    surf_.DrawText(ext, 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(x + 54 - tw / 2, y + 66, tw + 4, 19), th.text);
+    const wchar_t* label = result ? L"Created by you" : draggingFile_ ? L"Holding file…" : L"Hold + drag";
+    tw = surf_.MeasureText(label, 11, DWRITE_FONT_WEIGHT_NORMAL);
+    surf_.DrawText(label, 11, DWRITE_FONT_WEIGHT_NORMAL, RectF(x + 54 - tw / 2, y + 88, tw + 4, 18), th.dim);
+}
+
+void Tour::DrawButton(int id, const wchar_t* text, bool primary)
+{
+    const Theme& th = CurrentTheme();
+    auto box = buttons_[id];
+    auto* rt = surf_.Target();
+    rt->FillRoundedRectangle(D2D1::RoundedRect(box, 8, 8), surf_.Solid(primary ? th.accent : hover_ == id ? th.hub : th.button));
+    if (hover_ == id) rt->DrawRoundedRectangle(D2D1::RoundedRect(box, 8, 8), surf_.Solid(th.accent), 1.5f);
+    float tw = surf_.MeasureText(text, 12, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    surf_.DrawText(text, 12, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                   RectF((box.left + box.right - tw) / 2, box.top + 10, tw + 4, 20), primary ? th.accentText : th.text);
+}
 
 void Tour::Draw()
 {
     dirty_ = false;
-    if (!active() && !(hwnd_ && surf_.ready())) return;
-    ID2D1DCRenderTarget* rt = surf_.Begin();
+    if (!surf_.ready()) return;
+    auto* rt = surf_.Begin();
     if (!rt) return;
     const Theme& th = CurrentTheme();
-    float L = float(kShadow), T = float(kShadow), W = float(kW), H = float(kH);
-    surf_.DrawShadow(RectF(L, T, W, H), 16, 20, 0, 6, th.shadow);
+    float L = float(kShadow), T = float(kShadow), W = float(width_), H = float(height_);
+    float x = L + kPad, textW = W - 2 * kPad;
+    surf_.DrawShadow(RectF(L, T, W, H), 16, 16, 0, 5, th.shadow);
     rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(L, T, W, H), 16, 16), surf_.Solid(th.glass | 0xFF000000));
-    rt->DrawRoundedRectangle(D2D1::RoundedRect(RectF(L + 0.5, T + 0.5, W - 1, H - 1), 15.5f, 15.5f), surf_.Solid(th.edge), 1);
-    double now = Now();
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(RectF(L + .5, T + .5, W - 1, H - 1), 15.5f, 15.5f), surf_.Solid(th.edge), 1);
 
-    // The practice picture, on the card itself: drag it straight off. It bobs a little to say so.
-    float tx = L + float(kPad);
-    if (HasPicture()) {
-        float bob = ReducedMotion() || draggingTile_ ? 0 : float(std::sin(now * 2.4) * 2);
-        float py = T + float(kPad) + 30 + bob;
-        D2D1_ROUNDED_RECT pic = D2D1::RoundedRect(RectF(tx, py, kTileW, kTileH), 8, 8);
-        rt->FillRoundedRectangle(pic, surf_.Solid(draggingTile_ ? WithAlpha(0xFF9FD3E6, 0.4) : 0xFF9FD3E6));
-        if (!draggingTile_) {
-            rt->PushAxisAlignedClip(RectF(tx, py, kTileW, kTileH), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + 80, py + 22), 11, 11), surf_.Solid(0xFFF6C453));
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + 26, py + 92), 70, 38), surf_.Solid(0xFF2E8B6E));
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tx + 96, py + 96), 58, 34), surf_.Solid(0xFF2E8B6E));
-            rt->PopAxisAlignedClip();
+    int stage = flow_.step == Step::PickUp ? 0 : flow_.step == Step::Space ? 1 : flow_.step == Step::Convert ? 2 : 3;
+    const wchar_t* stages[] = { L"1  Pick up", L"2  Space", L"3  Convert", L"4  Save" };
+    if (compact_) {
+        surf_.DrawText(stages[stage], 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(x, T + 18, textW, 20), th.accent);
+    } else {
+        for (int i = 0; i < 4; ++i) {
+            float sx = x + i * (textW / 4);
+            surf_.DrawText(stages[i], 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(sx, T + 18, textW / 4, 20), i == stage ? th.accent : th.dim);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(sx, T + 42, textW / 4 - 8, 3), 1.5f, 1.5f), surf_.Solid(i <= stage ? th.accent : th.sep));
         }
-        rt->DrawRoundedRectangle(pic, surf_.Solid(hover_ == 4 ? th.accent : th.edge), hover_ == 4 ? 2.0f : 1.0f);
-        const wchar_t* cap = draggingTile_ ? L"Dragging…" : L"Drag me";
-        float cw = surf_.MeasureText(cap, 12, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        surf_.DrawText(cap, 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(tx + (kTileW - cw) / 2, T + kPad + 30 + kTileH + 8, cw + 4, 18), th.accent);
-        tx += float(kTileW) + 20;
     }
-
-    // The words: title, what to do, and the hint that answers what you're doing.
-    float sx = L + W - float(kPad + kStageW), textW = sx - 18 - tx;
-    const Step& s = kStep[std::min(step_, kSteps - 1)];
-    bool done = doneAt_ >= 0;
-    wstring title = done ? wstring(L"✓  ") + s.title : s.title;
-    surf_.DrawText(title.c_str(), 16, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(tx, T + kPad - 2, textW, 24), done ? th.accent : th.text);
-    float used = surf_.DrawWrapped(s.line, 12.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(tx, T + kPad + 30, textW, 54), th.text);
-    wstring hint = HintText();
-    bool live = hint_ != Plain || (step_ == 2 && made_);
-    float hy = T + float(kPad) + 30 + std::max(used, 34.0f) + 10;
-    if (live && !ReducedMotion() && now - hintAt_ < 0.4) hy += float((1 - (now - hintAt_) / 0.4) * 6);   // a new hint slides in
-    surf_.DrawWrapped(hint.c_str(), 12, live ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, RectF(tx, hy, textW, 36),
-                   hint_ == SpaceTooSoon ? th.error : live ? th.accent : th.dim);
-
-    // The demo: the teacher shows the move, over and over, until it's done.
-    DrawStage(sx, T + float(kPad), float(kStageW), float(kStageH), ReducedMotion() ? 2.8 : now - stepAt_);
-
-    // End tour, the step count, Skip / Next / Done.
-    float by = T + H - float(kPad + kBtnH);
-    if (hover_ == 1) rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(L + kPad, by, 96, kBtnH), 8, 8), surf_.Solid(th.button));
-    surf_.DrawText(L"End tour", 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(L + kPad + 22, by + 7, 70, 18), th.dim);
-    wstring count = std::to_wstring(step_ + 1) + L" of " + std::to_wstring(kSteps);
-    float cw = surf_.MeasureText(count.c_str(), 11.5f, DWRITE_FONT_WEIGHT_NORMAL);
-    float nx = L + W - float(kPad) - 112;
-    surf_.DrawText(count.c_str(), 11.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(nx - 14 - cw, by + 8, cw + 4, 16), th.dim);
-    for (int i = 0; i < kSteps; i++)   // dots for the steps, the current one long
-        rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(nx - 14 - cw - 16 - (kSteps - i) * 12 + (i > step_ ? 8 : 0), by + 13, i == step_ ? 14 : 6, 6), 3, 3),
-                                 surf_.Solid(i <= step_ ? th.accent : th.sep));
-    bool primary = step_ >= 2;   // the first two move on by themselves: their button only skips
-    const wchar_t* next = step_ == kSteps - 1 ? L"Done" : step_ >= 2 ? L"Next" : L"Skip";
-    uint32_t bg = primary ? th.accent : th.button;
-    rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(nx, by, 112, kBtnH), 8, 8), surf_.Solid(hover_ == 2 ? WithAlpha(bg, 0.85) : bg));
-    float tw = surf_.MeasureText(next, 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    surf_.DrawText(next, 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(nx + 56 - tw / 2, by + 7, tw + 4, 18), primary ? th.accentText : th.text);
-
+    wstring title = Title(), instruction = Instruction(), hint = Hint();
+    surf_.DrawWrapped(title.c_str(), compact_ ? 18 : 20, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(x, T + 57, textW, 52), th.text);
+    fileBox_ = {};
+    for (auto& b : buttons_) b = {};
+    float by = T + H - 58;
+    buttons_[1] = RectF(x, by, 86, 36);
+    if (HasFile() || flow_.step == Step::Success) {
+        DrawFile(x, T + 114, flow_.step == Step::Success);
+        float tx = x + 126, remaining = textW - 126;
+        wstring name = FileName(flow_.step == Step::Success ? output_ : practice_);
+        name = Ellipsize(surf_, name, 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, remaining);
+        surf_.DrawText(name.c_str(), 12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(tx, T + 112, remaining, 22), th.accent);
+        surf_.DrawWrapped(instruction.c_str(), 13, DWRITE_FONT_WEIGHT_NORMAL, RectF(tx, T + 142, remaining, 64), th.text);
+        if (flow_.step == Step::Success) {
+            wstring where = Ellipsize(surf_, ParentDir(output_), 11.5f, DWRITE_FONT_WEIGHT_NORMAL, remaining);
+            surf_.DrawText(where.c_str(), 11.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(tx, T + 211, remaining, 20), th.dim);
+        }
+        surf_.DrawWrapped(hint.c_str(), 12, DWRITE_FONT_WEIGHT_NORMAL, RectF(x, T + 237, textW, 30), th.dim);
+    } else {
+        surf_.DrawWrapped(instruction.c_str(), 13, DWRITE_FONT_WEIGHT_NORMAL, RectF(x, T + 111, textW, compact_ ? 58 : 100), th.text);
+        if (!compact_) surf_.DrawWrapped(hint.c_str(), 12, DWRITE_FONT_WEIGHT_NORMAL, RectF(x, T + 225, textW, 36), th.dim);
+    }
+    if (flow_.step == Step::Success) {
+        if (W < 500) {
+            buttons_[2] = RectF(L + W - kPad - 111, by - 44, 111, 36);
+            buttons_[3] = RectF(x, by - 44, 90, 36);
+            buttons_[4] = RectF(L + W - kPad - 102, by, 102, 36);
+        } else {
+            buttons_[2] = RectF(L + W - kPad - 111, by, 111, 36);
+            buttons_[3] = RectF(L + W - kPad - 209, by, 90, 36);
+            buttons_[4] = RectF(L + W - kPad - 319, by, 102, 36);
+        }
+        DrawButton(2, L"Open Word file", true);
+        DrawButton(3, L"Show file");
+        DrawButton(4, L"Try your file");
+    } else if (flow_.step == Step::Failed) {
+        buttons_[5] = RectF(L + W - kPad - 102, by, 102, 36);
+        buttons_[3] = RectF(L + W - kPad - 200, by, 90, 36);
+        DrawButton(5, L"Try again", true);
+        DrawButton(3, L"Show file");
+    } else if (HasFile()) {
+        buttons_[3] = RectF(L + W - kPad - 90, by, 90, 36);
+        DrawButton(3, L"Show file");
+    } else {
+        const wchar_t* key = flow_.step == Step::Convert ? L"Space: next tab" : flow_.step == Step::Choose ? L"DOCX = Word" : L"Original kept";
+        surf_.DrawText(key, 11.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(x + 100, by + 10, textW - 100, 30), th.dim);
+    }
+    DrawButton(1, flow_.step == Step::Success ? L"Done" : L"End tour");
     surf_.End();
     surf_.Present(hwnd_, frame_.left, frame_.top, BYTE(std::clamp(fade_.value, 0.0, 1.0) * 255));
-    if (fade_.Active() || (active() && !ReducedMotion())) { dirty_ = true; RequestFrame(); }   // the demo and the picture move
-}
-
-/// One looping demo per step, drawn small: a pointer, a picture, the Space and Tab keys, a little wheel.
-void Tour::DrawStage(float x, float y, float w, float h, double t)
-{
-    ID2D1DCRenderTarget* rt = surf_.Target();
-    const Theme& th = CurrentTheme();
-    rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(x, y, w, h), 10, 10), surf_.Solid(WithAlpha(th.button, 0.6)));
-    rt->PushAxisAlignedClip(RectF(x, y, w, h), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-
-    auto picture = [&](float cx, float cy, float k, float alpha) {   // the practice picture, small
-        float pw = 30 * k, ph = 22 * k;
-        D2D1_RECT_F r = D2D1::RectF(cx - pw / 2, cy - ph / 2, cx + pw / 2, cy + ph / 2);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(r, 3, 3), surf_.Solid(WithAlpha(0xFF9FD3E6, alpha)));
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx - 3 * k, cy + 9 * k), 14 * k, 6 * k), surf_.Solid(WithAlpha(0xFF2E8B6E, alpha)));
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 9 * k, cy - 5 * k), 3 * k, 3 * k), surf_.Solid(WithAlpha(0xFFF6C453, alpha)));
-    };
-    auto pointer = [&](float px, float py, bool pressed) {   // Windows' arrow, tip at (px, py)
-        if (pressed) rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(px, py), 7, 7), surf_.Solid(WithAlpha(th.accent, 0.8)), 2);
-        Com<ID2D1PathGeometry> geo;
-        Com<ID2D1GeometrySink> sink;
-        if (FAILED(D2D()->CreatePathGeometry(geo.Put())) || FAILED(geo->Open(sink.Put()))) return;
-        const float pts[][2] = { { 0, 0 }, { 0, 16 }, { 4, 12.5f }, { 7, 19 }, { 9.5f, 18 }, { 6.5f, 11.5f }, { 11.5f, 11.5f } };
-        sink->BeginFigure(D2D1::Point2F(px, py), D2D1_FIGURE_BEGIN_FILLED);
-        for (int i = 1; i < 7; i++) sink->AddLine(D2D1::Point2F(px + pts[i][0], py + pts[i][1]));
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink->Close();
-        rt->FillGeometry(geo.Get(), surf_.Solid(0xFFFFFFFF));
-        rt->DrawGeometry(geo.Get(), surf_.Solid(0xFF1D2430), 1.1f);
-    };
-    auto key = [&](float cx, float cy, const wchar_t* label, float kw, bool down) {
-        D2D1_RECT_F r = D2D1::RectF(cx - kw / 2, cy - 10 + (down ? 1.5f : 0), cx + kw / 2, cy + 10 + (down ? 1.5f : 0));
-        if (!down) rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left, r.top + 2, r.right, r.bottom + 2), 5, 5), surf_.Solid(WithAlpha(th.text, 0.25)));
-        rt->FillRoundedRectangle(D2D1::RoundedRect(r, 5, 5), surf_.Solid(down ? th.accent : th.glass | 0xFF000000));
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 5, 5), surf_.Solid(down ? th.accent : th.edge), 1);
-        float lw = surf_.MeasureText(label, 10, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        surf_.DrawText(label, 10, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(cx - lw / 2, r.top + 4, cx + lw / 2 + 3, r.bottom), down ? th.accentText : th.text);
-    };
-    // A little wheel: six segments, one lit; with labels for the Tab demo.
-    auto wheel = [&](float cx, float cy, float r, float k, int lit, const wchar_t* const* labels) {
-        if (k <= 0.01f) return;
-        r *= k;
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r, r), surf_.Solid(0xF2252A30));
-        for (int i = 0; i < 6; i++) {
-            double a0 = (i - 0.5) * kPi / 3, a1 = a0 + kPi / 3;
-            if (i == lit) {
-                Com<ID2D1PathGeometry> geo;
-                Com<ID2D1GeometrySink> sink;
-                if (SUCCEEDED(D2D()->CreatePathGeometry(geo.Put())) && SUCCEEDED(geo->Open(sink.Put()))) {
-                    float ri = r * 0.38f;
-                    sink->BeginFigure(D2D1::Point2F(cx + ri * float(std::sin(a0)), cy - ri * float(std::cos(a0))), D2D1_FIGURE_BEGIN_FILLED);
-                    sink->AddLine(D2D1::Point2F(cx + r * float(std::sin(a0)), cy - r * float(std::cos(a0))));
-                    sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(cx + r * float(std::sin(a1)), cy - r * float(std::cos(a1))), D2D1::SizeF(r, r), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
-                    sink->AddLine(D2D1::Point2F(cx + ri * float(std::sin(a1)), cy - ri * float(std::cos(a1))));
-                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                    sink->Close();
-                    rt->FillGeometry(geo.Get(), surf_.Solid(th.accent));
-                }
-            }
-            rt->DrawLine(D2D1::Point2F(cx + r * 0.4f * float(std::sin(a0)), cy - r * 0.4f * float(std::cos(a0))),
-                         D2D1::Point2F(cx + r * 0.95f * float(std::sin(a0)), cy - r * 0.95f * float(std::cos(a0))), surf_.Solid(0x30FFFFFF), 1);
-            if (labels && k > 0.9f) {
-                double am = (a0 + a1) / 2;
-                float lx = cx + r * 0.7f * float(std::sin(am)), ly = cy - r * 0.7f * float(std::cos(am));
-                float lw = surf_.MeasureText(labels[i], 7.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-                surf_.DrawText(labels[i], 7.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(lx - lw / 2, ly - 5.5f, lx + lw / 2 + 3, ly + 6), 0xFFE8EBEE);
-            }
-        }
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), r * 0.34f, r * 0.34f), surf_.Solid(0xFF1B1F24));
-    };
-    auto label = [&](const wchar_t* text, float alpha) {   // the scene's caption, along the bottom
-        float lw = surf_.MeasureText(text, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        surf_.DrawText(text, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(x + (w - lw) / 2, y + h - 18, x + (w + lw) / 2 + 3, y + h - 4), WithAlpha(th.dim, alpha));
-    };
-
-    if (step_ <= 1) {
-        // Pick up, move, Space, the wheel opens round the pointer, onto the top choice, let go.
-        double period = 5.2;
-        double u = step_ == 0 ? std::fmod(t, period) : 2.9 + std::fmod(t, 2.3);   // once the real wheel is open: just the drop
-        float tileX = x + 34, tileY = y + 58, wx = x + w / 2 + 10, wy = y + 52, keyY = y + h - 46;
-        float px, py;
-        bool pressed = u > 0.7 && u < 3.7;
-        if (u < 0.7) { double e = Ease(u / 0.7); px = float(Lerp(x + w - 20, tileX, e)); py = float(Lerp(y + h - 30, tileY, e)); }
-        else if (u < 1.0) { px = tileX; py = tileY; }
-        else if (u < 2.0) { double e = Ease(Span(u, 1.0, 2.0)); px = float(Lerp(tileX, wx, e)); py = float(Lerp(tileY, wy, e)); }
-        else if (u < 2.9) { px = wx; py = wy; }
-        else if (u < 3.6) { double e = Ease(Span(u, 2.9, 3.6)); px = wx; py = float(Lerp(wy, wy - 27, e)); }
-        else { px = wx; py = wy - 27; }
-        float wk = u < 2.5 ? 0 : u < 2.9 ? float(Ease(Span(u, 2.5, 2.9))) : 1;
-        if (u > 4.6 && step_ == 0) wk *= float(1 - Span(u, 4.6, 5.0));
-        bool lit = u > 3.35 && u < 4.6;
-        wheel(wx, wy, 38, wk, lit ? 0 : -1, nullptr);
-        if (u < 1.0) picture(tileX + 2, tileY + 4, 1, 1);
-        else if (u < 3.7) picture(px + 12, py + 14, 0.9f, 0.85f);                       // under the pointer, as Windows shows it
-        else if (u < 4.2) picture(wx, wy - 27, float(0.9 - 0.6 * Span(u, 3.7, 4.2)), float(1 - Span(u, 3.7, 4.2)));   // into Rotate
-        bool space = u > 2.0 && u < 2.6;
-        key(x + 46, keyY + 6, L"Space", 74, space);
-        if (u > 3.7 && u < 4.8) {   // done
-            float a = float(Span(u, 3.7, 3.9) * (1 - Span(u, 4.5, 4.8)));
-            float cw = surf_.MeasureText(L"✓", 16, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-            surf_.DrawText(L"✓", 16, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(wx - cw / 2, wy - 11, wx + cw / 2 + 3, wy + 12), WithAlpha(th.accent, a));
-        }
-        pointer(px, py, pressed);
-        label(u < 1.0 ? L"Press and hold" : u < 2.0 ? L"Move a little" : u < 2.9 ? L"Press Space" : u < 3.7 ? L"Onto Rotate" : L"Let go", 1);
-    } else if (step_ == 2) {
-        // The screen, small: the new file's card in the bottom-right corner, and the pointer clicking Open.
-        float sx0 = x + 12, sy0 = y + 10, sw = w - 24, sh = h - 36;
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sx0, sy0, sx0 + sw, sy0 + sh), 6, 6), surf_.Solid(th.edge), 1.2f);
-        rt->FillRectangle(D2D1::RectF(sx0 + 1, sy0 + sh - 9, sx0 + sw - 1, sy0 + sh - 1), surf_.Solid(WithAlpha(th.text, 0.12)));   // the taskbar
-        double u = std::fmod(t, 3.6);
-        float cx0 = sx0 + sw - 74, cy0 = sy0 + sh - 46;
-        float beat = ReducedMotion() ? 1.0f : float(0.5 + 0.5 * std::sin(t * 4));
-        D2D1_ROUNDED_RECT card = D2D1::RoundedRect(D2D1::RectF(cx0, cy0, cx0 + 66, cy0 + 32), 5, 5);
-        rt->FillRoundedRectangle(card, surf_.Solid(th.glass | 0xFF000000));
-        rt->DrawRoundedRectangle(card, surf_.Solid(WithAlpha(th.accent, 0.5 + 0.5 * beat)), 1.8f);
-        surf_.DrawText(L"Saved", 8, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(cx0 + 6, cy0 + 3, cx0 + 60, cy0 + 14), th.text);
-        bool click = u > 1.6 && u < 1.9;
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx0 + 6, cy0 + 16, cx0 + 32, cy0 + 28), 3, 3), surf_.Solid(click ? WithAlpha(th.accent, 0.7) : th.accent));
-        surf_.DrawText(L"Open", 7.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(cx0 + 9.5f, cy0 + 17.5f, cx0 + 32, cy0 + 28), th.accentText);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx0 + 35, cy0 + 16, cx0 + 61, cy0 + 28), 3, 3), surf_.Solid(th.button));
-        surf_.DrawText(L"Folder", 7.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(cx0 + 37, cy0 + 17.5f, cx0 + 61, cy0 + 28), th.text);
-        double e = Ease(Span(u, 0.2, 1.5));
-        float px = float(Lerp(sx0 + 30, cx0 + 18, e)), py = float(Lerp(sy0 + 18, cy0 + 22, e));
-        pointer(px, py, click);
-        label(L"Bottom right: your new file", 1);
-    } else {
-        // Tools ⇄ Convert: the Tab key flips the wheel between them.
-        static const wchar_t* const tools[6] = { L"Rotate", L"Resize", L"Crop", L"Flip", L"Strip", L"Shrink" };
-        static const wchar_t* const conv[6] = { L"PNG", L"WEBP", L"PDF", L"TIFF", L"ICO", L"ZIP" };
-        double u = std::fmod(t, 4.4);
-        bool onConvert = u > 1.5 && u < 3.7;
-        bool tab = (u > 1.2 && u < 1.5) || (u > 3.4 && u < 3.7);
-        float wx = x + w / 2, wy = y + 66;
-        // The two names above the wheel, the open one lit.
-        auto pill = [&](float cx, const wchar_t* name, bool on) {
-            float pw = surf_.MeasureText(name, 9, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 14;
-            D2D1_ROUNDED_RECT r = D2D1::RoundedRect(D2D1::RectF(cx - pw / 2, y + 8, cx + pw / 2, y + 22), 7, 7);
-            rt->FillRoundedRectangle(r, surf_.Solid(on ? th.accent : th.glass | 0xFF000000));
-            if (!on) rt->DrawRoundedRectangle(r, surf_.Solid(th.edge), 1);
-            surf_.DrawText(name, 9, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(cx - pw / 2 + 7, y + 9.5f, cx + pw / 2, y + 22), on ? th.accentText : th.text);
-        };
-        pill(wx - 22, L"Convert", onConvert);
-        pill(wx + 46, L"Tools", !onConvert);
-        float k = 1;
-        if (!ReducedMotion() && ((u > 1.5 && u < 1.75) || (u > 3.7 && u < 3.95))) k = 0.94f + 0.06f * float(Ease(Span(std::fmod(u, 2.2), 1.5, 1.75)));
-        wheel(wx + 12, wy + 6, 36, k, -1, onConvert ? conv : tools);
-        key(x + 30, wy + 6, L"Tab", 40, tab);
-        label(onConvert ? L"Convert: another type" : L"Tools: change the file", 1);
-    }
-    rt->PopAxisAlignedClip();
+    if (fade_.Active()) { dirty_ = true; RequestFrame(); }
 }
 
 }  // namespace rd

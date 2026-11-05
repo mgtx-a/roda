@@ -78,11 +78,16 @@ To cancel: press **Esc**, or let go in the middle of the wheel. Let go anywhere 
 nothing happens to the file: the wheel stays open until you click a choice, its ✕ or its centre, or press Esc. Drop or drag new files and it takes those instead. To stop a job that's running, click the
 **×** on its card.
 
-The first time you start Roda, a short tour teaches it by doing. A practice picture sits on the tour
-card: drag it straight off the card while a small demo shows each move. The tour answers what you do
-(pressed Space too early, let go off the wheel...), makes the choice it asks for glow on the wheel, and
-points you to the new file. It takes under a minute; **Skip** or **End tour** leave it at any time. Take
-it again from the menu of the Roda icon near the clock (**Take the tour**).
+The first time you start Roda, a hands-on tour helps you turn a **practice PDF into a Word document**:
+drag the sample out of the card, keep holding the mouse button and press **Space**, switch to
+**Convert**, then drop on **DOCX**. One instruction appears at a time, and the real tab and option are
+highlighted. If you release early, you can finish by clicking the wheel.
+
+The tour waits for that conversion to finish, then keeps **Open Word file** and **Show file** available
+so you can inspect your result. The sample and its output stay in Roda's `data\Practice` folder; your
+own files are not used. Lite uses a text document for the same exercise because it cannot read PDFs.
+Choose **End tour** at any time, or repeat it from the tray menu's **Take the tour**. **Try your file**
+at the end opens the file picker so you can use the same wheel on your own document.
 
 Space is safe: if the wheel doesn't open, the file just drops back where it was. (Shift and Ctrl
 still open the Convert and Tools wheels too, but Windows also uses them while you drag: a drop with
@@ -217,7 +222,7 @@ What Roda does on your PC, in plain words:
   the background. It opens your file read-only.
 - **Settings and log:** saved in a `data` folder next to `Roda.exe` (or in `%APPDATA%\Roda` if that
   folder can't be written to). The log is a small text file that says what Roda did. The tour's
-  practice picture goes in `data\Practice`. The **Recent** list is kept in memory only, and is gone
+  practice PDF (text file in Lite) and its converted document go in `data\Practice`. The **Recent** list is kept in memory only, and is gone
   when Roda closes.
 - **Temporary files:** previews, and files dragged out of ZIPs or emails, go in `%TEMP%\Roda` and are
   deleted when Roda closes.

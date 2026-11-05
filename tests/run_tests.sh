@@ -118,6 +118,11 @@ if [ -f "$(dirname "$EXE")/engines/pdfium.dll" ]; then
   convert "$CORPUS/report.pdf" "$P/r.md" && { has "$P/r.md" "# Introduction"; has "$P/r.md" "- First point"; has "$P/r.md" "**bold**"; has "$P/r.md" "*italic*"; }
   convert "$CORPUS/report.pdf" "$P/r.docx" && { [ "$(field entries)" -ge 8 ] && ok || bad "PDF to DOCX: $INFO"; }
   convert "$P/r.docx" "$P/r-docx.txt" --op to.txt && has "$P/r-docx.txt" "Page two text."
+  # The exact PDF embedded in the hands-on tour must yield an editable, non-empty Word document.
+  convert "$ROOT/res/practice.pdf" "$P/practice.docx" && convert "$P/practice.docx" "$P/practice.txt" --op to.txt && {
+    has "$P/practice.txt" "Community open day"
+    has "$P/practice.txt" "Confirm the venue"
+  }
   convert "$CORPUS/report.pdf" "$P/r.epub" && ok
   convert "$CORPUS/report.pdf" "$P/r.pptx" && { unzip -l "$P/r.pptx" | grep -q "ppt/slides/slide3.xml" && ok || bad "PPTX has no third slide"; }
   roda --convert "$(win "$CORPUS/report.pdf")" "$(win "$P")\\" --op pdf.split
@@ -183,6 +188,8 @@ done
 
 # ---------------------------------------------------------------- documents
 D="$WORK/doc"; mkdir -p "$D"
+# Lite follows the same task with its embedded text document.
+convert "$ROOT/res/practice.txt" "$D/practice.docx" && convert "$D/practice.docx" "$D/practice.txt" --op to.txt && has "$D/practice.txt" "Community open day"
 for pair in "sample.docx html" "sample.docx md" "sample.docx txt" "sample.docx epub" "sample.md html" "sample.md docx" "sample.md txt" "sample.md epub" \
             "sample.html md" "sample.html txt" "sample.html docx" "sample.rtf txt" "sample.rtf html" "sample.rtf md" "sample.rtf docx" \
             "sample.txt docx" "sample.txt epub" "sample.txt html"; do

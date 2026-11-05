@@ -805,6 +805,8 @@ void Wheel::Draw()
             rt->FillRoundedRectangle(pill, surf_.Solid(hover ? WithAlpha(th.accent, 0.3) : th.glass));
             rt->DrawRoundedRectangle(pill, surf_.Solid(th.edge), 1.0f);
         }
+        if (guideConvert_ && i == int(WheelKind::Convert) && avail_[i])
+            rt->DrawRoundedRectangle(pill, surf_.Solid(th.accent), 2.5f);
         surf_.DrawText(WheelName(WheelKind(i)), 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, D2D1::RectF(box.left + 11, box.top + 4, box.right, box.bottom), ink);
     }
     closeA_ = tabA_[kWheels - 1][1] + (gap + h2) / tabR_;

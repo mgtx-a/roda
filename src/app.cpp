@@ -137,8 +137,6 @@ struct App {
     SettingsWindow settingsUi{ settings };
     PlaceWindow placeUi;
     Tour tour;
-    int choices = 0;   // options chosen so far (the tour watches it)
-    int made = 0;      // files made so far (the tour watches it)
     std::vector<std::unique_ptr<FloatCard>> floats;
     std::unique_ptr<Bubble> bubble;    // the floating button, while it's switched on
     std::map<int, std::function<void(const JobState&)>> waiting;   // quiet jobs (previews): who wants the result
@@ -177,9 +175,11 @@ struct App {
         settingsUi.setStartup = [](bool on) { if (on != StartupOn()) SetStartup(on); };
         settingsUi.explorerMenuOn = [] { return ExplorerMenuOn(); };
         settingsUi.setExplorerMenu = [](bool on) { if (on != ExplorerMenuOn()) SetExplorerMenu(on); };
-        tour.onPractice = [this] { Practice(); };
-        tour.practiceFile = [this] { return PracticeFile(); };
-        tour.onGuide = [this](const wchar_t* id) { wheel.SetGuide(id ? id : L""); };
+        tour.onGuide = [this](const wchar_t* id, bool tab) { wheel.SetGuide(id ? id : L"", tab); };
+        tour.onChooseFiles = [this] {
+            auto paths = PickFiles(L"Choose a file for Roda", L"Choose");
+            if (!paths.empty() && !settings.paused) wheel.ShowForKeyboard(paths);
+        };
         tour.onFinished = [this] { if (!settings.welcomed) { settings.welcomed = true; settings.Save(); } };
         // First run: the tour, once things have settled.
         if (!settings.welcomed && !TestMode()) After(1.5, [this] { StartTour(); });
@@ -195,9 +195,9 @@ struct App {
             wheel.ShowFor(paths, c);
         };
         jobs.onChange = [this](const JobState& s) {
+            tour.JobChanged(s);
             if (!s.quiet) {
                 cards.Update(s);
-                if (s.phase == JobState::Done) made++;
                 if (s.phase == JobState::Done || s.phase == JobState::Failed) {
                     recent.insert(recent.begin(), { s.title, s.what, s.out, s.error, s.phase == JobState::Done });
                     if (recent.size() > 10) recent.pop_back();
@@ -297,11 +297,20 @@ struct App {
     void Submit(const WheelOption& o, const std::vector<wstring>& paths, const Json& extra)
     {
         const Converter* c = o.conv;
+        auto submit = [&](const std::vector<wstring>& inputs, const wstring& title) {
+            Job job = MakeJob(c->id, inputs, extra);
+            // Practice output belongs with the sample, even when ordinary results use a fixed folder.
+            if (tour.IsPractice(inputs)) job.outDir = ParentDir(inputs[0]);
+            int id = jobs.Submit(job, title, o.label);
+            tour.JobStarted(id, job);
+            // Starting a worker may fail synchronously, before Submit returns its id.
+            if (const JobState* state = jobs.Find(id)) tour.JobChanged(*state);
+        };
         if (c->mode == Converter::AllInOne) {
             wstring title = paths.size() == 1 ? FileName(paths[0]) : std::to_wstring(paths.size()) + L" items";
-            jobs.Submit(MakeJob(c->id, paths, extra), title, o.label);
+            submit(paths, title);
         } else {
-            for (auto& p : paths) jobs.Submit(MakeJob(c->id, { p }, extra), FileName(p), o.label);
+            for (auto& p : paths) submit({ p }, FileName(p));
         }
     }
 
@@ -422,20 +431,20 @@ struct App {
 
     void StartTour()
     {
+        if (settings.paused) { cards.Note(L"Roda is paused", L"Resume Roda from its tray menu, then take the tour."); return; }
+        wstring sample = PracticeFile();
+        if (sample.empty()) return;
         TourSignals sig;
-        sig.wheels = [this] { return wheel.opens(); };
-        sig.choices = [this] { return choices; };
-        sig.results = [this] { return made; };
-        sig.dragging = [this] { return trigger.fileDrag(); };
-        sig.wheelOpen = [this] { return wheel.open(); };
-        sig.stranded = [this] { return wheel.stranded(); };
-        tour.Start(std::move(sig));
+        sig.dragging = [this, sample] { return trigger.draggingFile(sample); };
+        sig.wheelOpen = [this, sample] { return wheel.HasFile(sample); };
+        sig.converting = [this] { return wheel.kind() == WheelKind::Convert; };
+        sig.wheelBounds = [this] { return wheel.bounds(); };
+        tour.Start(std::move(sig), sample, Extension(sample) == L".pdf");
     }
 
     void Chosen(const WheelOption& o, const std::vector<wstring>& paths, POINT at)
     {
         const Converter* c = o.conv;
-        choices++;
         Log(L"chosen: %s (%s) on %d item(s)", o.label.c_str(), c->id, int(paths.size()));
         cards.AnchorAt(at);
         wstring id = c->id;
@@ -647,54 +656,30 @@ struct App {
         wheel.ShowForKeyboard(paths);
     }
 
-    /// The tour's practice picture, in Roda's own folder (made the first time); empty if it can't be.
+    /// A bundled PDF (TXT in Lite), copied once into Roda's own practice folder.
     wstring PracticeFile()
     {
-        wstring dir = JoinPath(DataDir(), L"Practice"), png = JoinPath(dir, L"Practice picture.png");
+        bool pdf = EngineAvailable(Engine::Pdfium);
+        wstring dir = JoinPath(DataDir(), L"Practice");
+        wstring path = JoinPath(dir, pdf ? L"Practice document.pdf" : L"Practice document.txt");
         EnsureDir(dir);
-        if (!FileExists(png) && !DrawPractice(png)) { cards.AnchorAt(CursorPos()); cards.Note(L"Practice file", L"Could not make the practice picture.", true); return L""; }
-        return png;
-    }
-
-    /// The practice picture shown selected in Explorer, for dragging from there instead.
-    void Practice()
-    {
-        wstring png = PracticeFile();
-        if (png.empty()) return;
-        PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(png.c_str());
-        if (pidl) { SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0); ILFree(pidl); }
-        Log(L"tour: practice file at %s", png.c_str());
-    }
-
-    static bool DrawPractice(const wstring& png)
-    {
-        const UINT w = 1200, h = 800;
-        Com<IWICBitmap> bmp;
-        Com<ID2D1RenderTarget> rt;
-        if (FAILED(Wic()->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, bmp.Put()))) return false;
-        auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
-        if (FAILED(D2D()->CreateWicBitmapRenderTarget(bmp.Get(), props, rt.Put()))) return false;
-        Com<ID2D1SolidColorBrush> sky, sun, hill, ink;
-        rt->CreateSolidColorBrush(Argb(0xFF9FD3E6), sky.Put());
-        rt->CreateSolidColorBrush(Argb(0xFFF6C453), sun.Put());
-        rt->CreateSolidColorBrush(Argb(0xFF2E8B6E), hill.Put());
-        rt->CreateSolidColorBrush(Argb(0xFF14302A), ink.Put());
-        rt->BeginDraw();
-        rt->Clear(Argb(0xFF9FD3E6));
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(930, 210), 110, 110), sun.Get());
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(300, 900), 700, 380), hill.Get());
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(1050, 950), 600, 360), hill.Get());
-        const wchar_t* text = L"Drag me, then press Space";
-        if (auto* fmt = TextFormat(64, DWRITE_FONT_WEIGHT_SEMI_BOLD)) rt->DrawText(text, UINT32(wcslen(text)), fmt, D2D1::RectF(80, 320, 1150, 420), ink.Get());
-        if (FAILED(rt->EndDraw())) return false;
-        Com<IWICStream> stream;
-        Com<IWICBitmapEncoder> enc;
-        Com<IWICBitmapFrameEncode> frame;
-        WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
-        return SUCCEEDED(Wic()->CreateStream(stream.Put())) && SUCCEEDED(stream->InitializeFromFilename(png.c_str(), GENERIC_WRITE))
-            && SUCCEEDED(Wic()->CreateEncoder(GUID_ContainerFormatPng, nullptr, enc.Put())) && SUCCEEDED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache))
-            && SUCCEEDED(enc->CreateNewFrame(frame.Put(), nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(w, h))
-            && SUCCEEDED(frame->SetPixelFormat(&fmt)) && SUCCEEDED(frame->WriteSource(bmp.Get(), nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
+        if (FileExists(path)) return path;   // never overwrite a sample the user may have edited
+        HRSRC resource = FindResourceW(inst, pdf ? L"PRACTICE_PDF" : L"PRACTICE_TXT", RT_RCDATA);
+        HGLOBAL loaded = resource ? LoadResource(inst, resource) : nullptr;
+        const void* data = loaded ? LockResource(loaded) : nullptr;
+        DWORD size = resource ? SizeofResource(inst, resource) : 0;
+        if (data && size) {
+            HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE) {
+                DWORD written = 0;
+                bool ok = WriteFile(file, data, size, &written, nullptr) && written == size;
+                CloseHandle(file);
+                if (ok) return path;
+                DeleteFileW(path.c_str());   // only the incomplete file this call just created
+            } else if (GetLastError() == ERROR_FILE_EXISTS) return path;
+        }
+        cards.Note(L"Practice file", L"Could not create the practice document. Check that Roda's data folder is writable.", true);
+        return L"";
     }
 
     void UpdateTip()

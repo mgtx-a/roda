@@ -33,6 +33,7 @@ public:
 
     /// Files are being dragged right now (the tour reacts to it).
     bool fileDrag() const { return state_ == State::FileDrag; }
+    bool draggingFile(const wstring& path) const { return fileDrag() && paths_.size() == 1 && SamePath(paths_[0], path); }
 
 private:
     enum class State { Idle, Pressed, Watching, Probing, FileDrag, Ignored };
