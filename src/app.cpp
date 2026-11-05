@@ -175,11 +175,6 @@ struct App {
         settingsUi.setStartup = [](bool on) { if (on != StartupOn()) SetStartup(on); };
         settingsUi.explorerMenuOn = [] { return ExplorerMenuOn(); };
         settingsUi.setExplorerMenu = [](bool on) { if (on != ExplorerMenuOn()) SetExplorerMenu(on); };
-        tour.onGuide = [this](const wchar_t* id, bool tab) { wheel.SetGuide(id ? id : L"", tab); };
-        tour.onChooseFiles = [this] {
-            auto paths = PickFiles(L"Choose a file for Roda", L"Choose");
-            if (!paths.empty() && !settings.paused) wheel.ShowForKeyboard(paths);
-        };
         tour.onFinished = [this] { if (!settings.welcomed) { settings.welcomed = true; settings.Save(); } };
         // First run: the tour, once things have settled.
         if (!settings.welcomed && !TestMode()) After(1.5, [this] { StartTour(); });
@@ -195,7 +190,6 @@ struct App {
             wheel.ShowFor(paths, c);
         };
         jobs.onChange = [this](const JobState& s) {
-            tour.JobChanged(s);
             if (!s.quiet) {
                 cards.Update(s);
                 if (s.phase == JobState::Done || s.phase == JobState::Failed) {
@@ -297,20 +291,11 @@ struct App {
     void Submit(const WheelOption& o, const std::vector<wstring>& paths, const Json& extra)
     {
         const Converter* c = o.conv;
-        auto submit = [&](const std::vector<wstring>& inputs, const wstring& title) {
-            Job job = MakeJob(c->id, inputs, extra);
-            // Practice output belongs with the sample, even when ordinary results use a fixed folder.
-            if (tour.IsPractice(inputs)) job.outDir = ParentDir(inputs[0]);
-            int id = jobs.Submit(job, title, o.label);
-            tour.JobStarted(id, job);
-            // Starting a worker may fail synchronously, before Submit returns its id.
-            if (const JobState* state = jobs.Find(id)) tour.JobChanged(*state);
-        };
         if (c->mode == Converter::AllInOne) {
             wstring title = paths.size() == 1 ? FileName(paths[0]) : std::to_wstring(paths.size()) + L" items";
-            submit(paths, title);
+            jobs.Submit(MakeJob(c->id, paths, extra), title, o.label);
         } else {
-            for (auto& p : paths) submit({ p }, FileName(p));
+            for (auto& p : paths) jobs.Submit(MakeJob(c->id, { p }, extra), FileName(p), o.label);
         }
     }
 
@@ -431,15 +416,8 @@ struct App {
 
     void StartTour()
     {
-        if (settings.paused) { cards.Note(L"Roda is paused", L"Resume Roda from its tray menu, then take the tour."); return; }
-        wstring sample = PracticeFile();
-        if (sample.empty()) return;
-        TourSignals sig;
-        sig.dragging = [this, sample] { return trigger.draggingFile(sample); };
-        sig.wheelOpen = [this, sample] { return wheel.HasFile(sample); };
-        sig.converting = [this] { return wheel.kind() == WheelKind::Convert; };
-        sig.wheelBounds = [this] { return wheel.bounds(); };
-        tour.Start(std::move(sig), sample, Extension(sample) == L".pdf");
+        wheel.Hide();
+        tour.Start();
     }
 
     void Chosen(const WheelOption& o, const std::vector<wstring>& paths, POINT at)
@@ -656,31 +634,6 @@ struct App {
         wheel.ShowForKeyboard(paths);
     }
 
-    /// A bundled PDF (TXT in Lite), copied once into Roda's own practice folder.
-    wstring PracticeFile()
-    {
-        bool pdf = EngineAvailable(Engine::Pdfium);
-        wstring dir = JoinPath(DataDir(), L"Practice");
-        wstring path = JoinPath(dir, pdf ? L"Practice document.pdf" : L"Practice document.txt");
-        EnsureDir(dir);
-        if (FileExists(path)) return path;   // never overwrite a sample the user may have edited
-        HRSRC resource = FindResourceW(inst, pdf ? L"PRACTICE_PDF" : L"PRACTICE_TXT", RT_RCDATA);
-        HGLOBAL loaded = resource ? LoadResource(inst, resource) : nullptr;
-        const void* data = loaded ? LockResource(loaded) : nullptr;
-        DWORD size = resource ? SizeofResource(inst, resource) : 0;
-        if (data && size) {
-            HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (file != INVALID_HANDLE_VALUE) {
-                DWORD written = 0;
-                bool ok = WriteFile(file, data, size, &written, nullptr) && written == size;
-                CloseHandle(file);
-                if (ok) return path;
-                DeleteFileW(path.c_str());   // only the incomplete file this call just created
-            } else if (GetLastError() == ERROR_FILE_EXISTS) return path;
-        }
-        cards.Note(L"Practice file", L"Could not create the practice document. Check that Roda's data folder is writable.", true);
-        return L"";
-    }
 
     void UpdateTip()
     {

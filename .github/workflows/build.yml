@@ -69,10 +69,10 @@ jobs:
           ZIG: zig
         run: ./build.sh out all
 
-      - name: Test hands-on tour progress
+      - name: Test recorded tutorial
         run: |
-          zig c++ -std=c++20 tests/tour_flow_test.cpp -o out/tour_flow_test.exe
-          ./out/tour_flow_test.exe
+          zig c++ -std=c++20 -target x86_64-windows-gnu -Ithird_party/libwebp-1.5.0/src -Wl,--gc-sections tests/tutorial_clip_test.cpp $(cat out/obj/x64/tp.list) -o out/tutorial_clip_test.exe
+          ./out/tutorial_clip_test.exe out/x64/Roda.exe out/arm64/Roda.exe
 
       - name: Test (CLI conversions over tests/corpus)
         run: bash tests/run_tests.sh out/x64/Roda.exe
@@ -123,7 +123,7 @@ jobs:
           | Most PCs (Intel / AMD) | **Roda-x64-full.zip** | **Roda-x64.exe** |
           | Windows on ARM (Snapdragon) | **Roda-arm64-full.zip** | **Roda-arm64.exe** |
           | How to start | Unzip it: you get one **Roda** folder. Open it and run **Roda.exe** (keep the folder together) | One file: just run it |
-          | Size | about 10 MB | about 2 MB |
+          | Size | about 11 MB | about 3 MB |
           | Photos, documents, spreadsheets, ZIP / TAR, subtitles | ✅ | ✅ |
           | **PDFs** (to Word, sign, merge, remove pages…) | ✅ | ❌ |
           | **Audio** (MP3, WAV, FLAC…) | ✅ | ❌ |

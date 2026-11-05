@@ -22,7 +22,7 @@ Download it from the [latest release](https://github.com/mgtx-a/roda/releases/la
 | Most PCs (Intel / AMD) | **[Roda-x64-full.zip](https://github.com/mgtx-a/roda/releases/latest/download/Roda-x64-full.zip)** | **[Roda-x64.exe](https://github.com/mgtx-a/roda/releases/latest/download/Roda-x64.exe)** |
 | Windows on ARM (Snapdragon) | **[Roda-arm64-full.zip](https://github.com/mgtx-a/roda/releases/latest/download/Roda-arm64-full.zip)** | **[Roda-arm64.exe](https://github.com/mgtx-a/roda/releases/latest/download/Roda-arm64.exe)** |
 | How to start | Unzip it: you get one **Roda** folder. Open it and run **Roda.exe** (keep the folder together) | One file: just run it |
-| Size | about 10 MB | about 2 MB |
+| Size | about 11 MB | about 3 MB |
 | Photos, documents, spreadsheets, ZIP / TAR, subtitles | ✅ | ✅ |
 | **PDFs** (to Word, sign, merge, remove pages…) | ✅ | ❌ |
 | **Audio** (MP3, WAV, FLAC…) | ✅ | ❌ |
@@ -78,16 +78,16 @@ To cancel: press **Esc**, or let go in the middle of the wheel. Let go anywhere 
 nothing happens to the file: the wheel stays open until you click a choice, its ✕ or its centre, or press Esc. Drop or drag new files and it takes those instead. To stop a job that's running, click the
 **×** on its card.
 
-The first time you start Roda, a hands-on tour helps you turn a **practice PDF into a Word document**:
-drag the sample out of the card, keep holding the mouse button and press **Space**, switch to
-**Convert**, then drop on **DOCX**. One instruction appears at a time, and the real tab and option are
-highlighted. If you release early, you can finish by clicking the wheel.
+The first time you start Roda, a **26-second video guide** shows a real PDF-to-Word conversion.
+Mouse-button graphics, Space key cues and highlights explain each action: click and hold the file,
+move it a little, press **Space**, switch to **Convert**, then release on **DOCX**. You only watch;
+there is no practice task to finish and none of your files is opened or converted.
 
-The tour waits for that conversion to finish, then keeps **Open Word file** and **Show file** available
-so you can inspect your result. The sample and its output stay in Roda's `data\Practice` folder; your
-own files are not used. Lite uses a text document for the same exercise because it cannot read PDFs.
-Choose **End tour** at any time, or repeat it from the tray menu's **Take the tour**. **Try your file**
-at the end opens the file picker so you can use the same wheel on your own document.
+Use **Pause**, **Replay**, or click the progress bar to revisit a moment. Space pauses or plays the
+guide, Left/Right skip three seconds, and Esc or **Done** closes it. It starts paused when Windows'
+reduced-motion setting is on. Watch again from the tray menu's **Take the tour**.
+The guide is bundled in the exe and plays offline in both editions without a video player or media
+engine. Its PDF example uses Full; Lite follows the same gestures for its supported file types.
 
 Space is safe: if the wheel doesn't open, the file just drops back where it was. (Shift and Ctrl
 still open the Convert and Tools wheels too, but Windows also uses them while you drag: a drop with
@@ -209,8 +209,8 @@ files never leave your computer.
 What Roda does on your PC, in plain words:
 
 - **Mouse and keys:** it notices when you start dragging a file, and only then checks for
-  Space, Tab, Shift, Ctrl and Esc. During the tour's first step it also checks Space, to say if it was
-  pressed too early. It doesn't record your typing.
+  Space, Tab, Shift, Ctrl and Esc. The video guide accepts ordinary playback keys while its window
+  has focus. It doesn't record your typing.
 - **Your files:** it reads the files you drop on the wheel and saves the new file next to them (or in
   the folder you chose). Each job runs as its own small helper process, so one broken file can't crash
   Roda.
@@ -221,8 +221,9 @@ What Roda does on your PC, in plain words:
 - **Microsoft Office:** for Word/Excel/PowerPoint to PDF, Roda asks your own Office to do it, hidden in
   the background. It opens your file read-only.
 - **Settings and log:** saved in a `data` folder next to `Roda.exe` (or in `%APPDATA%\Roda` if that
-  folder can't be written to). The log is a small text file that says what Roda did. The tour's
-  practice PDF (text file in Lite) and its converted document go in `data\Practice`. The **Recent** list is kept in memory only, and is gone
+  folder can't be written to). The log is a small text file that says what Roda did. The video tour
+  plays a bundled recording in memory; it does not record the screen, read your files, or create
+  practice documents. The **Recent** list is kept in memory only, and is gone
   when Roda closes.
 - **Temporary files:** previews, and files dragged out of ZIPs or emails, go in `%TEMP%\Roda` and are
   deleted when Roda closes.

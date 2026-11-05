@@ -44,9 +44,7 @@ public:
     /// Open with files, waiting for a click: let go off the choices, or opened from the keyboard.
     bool stranded() const { return open() && keyboard_ && !waiting_; }
     /// The tour: this choice (a converter id) glows wherever it's on the wheel. Empty: none.
-    void SetGuide(const wstring& id, bool convertTab = false) { guide_ = id; guideConvert_ = convertTab; dirty_ = true; }
-    bool HasFile(const wstring& path) const { return open() && paths_.size() == 1 && SamePath(paths_[0], path); }
-    RECT bounds() const { return frame_; }
+    void SetGuide(const wstring& id) { guide_ = id; dirty_ = true; }
     bool holding() const { return open() && caught_; }  // left open with files from an earlier drag
     WheelKind kind() const { return kind_; }
     POINT centre() const { return centre_; }
@@ -105,7 +103,6 @@ private:
     std::vector<Segment> segs_;
     std::vector<WheelOption> more_;  // the choices behind More…
     wstring guide_;                  // the choice the tour points at
-    bool guideConvert_ = false;
     int hot_ = -2;
     bool avail_[kWheels]{};         // Convert, Tools: has something for these files
     double tabA_[kWheels][2]{};           // the tabs along the rim: their start and end angles (clockwise from the top)

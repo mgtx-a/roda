@@ -1,7 +1,7 @@
-"""Build the tiny offline document embedded in Roda's hands-on tour.
+"""Build the small document fixtures used by the PDF/TXT-to-DOCX regression tests.
 
 Run with Python + reportlab (the same development dependency as make_corpus.py).
-The PDF contains selectable text so the user's first PDF-to-Word task has a clear result.
+The PDF contains selectable text for checking editable Word output.
 """
 from pathlib import Path
 

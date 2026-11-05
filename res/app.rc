@@ -1,5 +1,4 @@
 #define RT_MANIFEST 24
 1 ICON "app.ico"
 1 RT_MANIFEST "app.manifest"
-PRACTICE_PDF RCDATA "practice.pdf"
-PRACTICE_TXT RCDATA "practice.txt"
+TUTORIAL_CLIP RCDATA "tutorial.rdv"
