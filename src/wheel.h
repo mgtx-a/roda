@@ -45,6 +45,7 @@ public:
     bool stranded() const { return open() && keyboard_ && !waiting_; }
     /// The tour: this choice (a converter id) glows wherever it's on the wheel. Empty: none.
     void SetGuide(const wstring& id) { guide_ = id; dirty_ = true; }
+    bool holding() const { return open() && caught_; }  // left open with files from an earlier drag
     WheelKind kind() const { return kind_; }
     POINT centre() const { return centre_; }
     int opens() const { return opens_; }      // wheels opened so far
@@ -111,7 +112,7 @@ private:
     bool shown_ = false, closing_ = false, dropped_ = false, dirty_ = false, keyboard_ = false;
     bool waiting_ = false;          // open with no files yet (ShowWaiting)
     bool moving_ = false;           // a waiting wheel being dragged to another place
-    bool caught_ = false;           // its files came by a drop on a waiting wheel
+    bool caught_ = false;           // holds its files until it's closed: dropped on it, or let go off the options
     bool incoming_ = false;         // other files dragged over a wheel that holds some: a drop takes them, no old choice runs
     Anim invite_;                   // a waiting wheel with files over it: 0 at rest, 1 dimmed, inviting the drop
     bool Fill(const std::vector<wstring>& paths);   // a waiting wheel takes dropped files: their choices, Tools first

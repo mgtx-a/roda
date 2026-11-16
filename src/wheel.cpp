@@ -404,15 +404,15 @@ bool Wheel::Fill(const std::vector<wstring>& paths)
 void Wheel::StayForClicks()
 {
     if (!shown_ || closing_ || keyboard_ || waiting_) return;   // still waiting: nothing to click yet, it stays as it is
-    // The drag is over, so the catcher can go; the wheel takes clicks now, and a click elsewhere closes it.
+    // The drag is over, so the catcher can go; the wheel takes clicks now and holds its files until it's closed.
     ShowCatcher(false);
     keyboard_ = true;
+    caught_ = true;
     lastMouse_ = CursorPos();
     SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & ~WS_EX_NOACTIVATE);
     SetForegroundWindow(hwnd_);   // for the keys; Windows may say no after another app's drag, and clicks work anyway
     SetFocus(hwnd_);
-    Log(caught_ ? L"wheel: it stays open with its files until a choice, the cross, the centre or Esc"
-                : L"wheel: let go off the options; it stays open: click a choice, or anywhere else to close it");
+    Log(L"wheel: let go off the options; it stays open with its files until a choice, the cross, the centre or Esc");
 }
 
 void Wheel::ClickedAt(POINT p)
@@ -553,7 +553,7 @@ int Wheel::HitTest(POINT p) const
         const auto& s = segs_[i];
         if (s.ring != ring) continue;
         double x = a;
-        if (x < s.a0) x += 2 * kPi;   // the first segment straddles the top
+        if (x >= s.a1) x -= 2 * kPi;   // the first segment straddles the top (a lone one reaches round to the bottom)
         if (x >= s.a0 && x < s.a1) return int(i);
     }
     return -2;

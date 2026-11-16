@@ -75,7 +75,7 @@ The new file is saved next to the original, with the same name: `photo.jpg` beco
 **Your original file is never changed.**
 
 To cancel: press **Esc**, or let go in the middle of the wheel. Let go anywhere else by mistake and
-nothing happens to the file: the wheel stays open, so click a choice, or click elsewhere to close it. To stop a job that's running, click the
+nothing happens to the file: the wheel stays open until you click a choice, its ✕ or its centre, or press Esc. Drop or drag new files and it takes those instead. To stop a job that's running, click the
 **×** on its card.
 
 The first time you start Roda, a short tour teaches it by doing. A practice picture sits on the tour

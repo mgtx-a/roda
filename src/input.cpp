@@ -141,7 +141,7 @@ void Trigger::CountCpu()
 
 void Trigger::ButtonDown(POINT p)
 {
-    wheel_.ClickedAt(p);   // a wheel waiting for a click: a click elsewhere closes it
+    wheel_.ClickedAt(p);   // a wheel opened from the keyboard: a click elsewhere closes it
     HideProbe();
     paths_.clear();
     down_ = p;
@@ -294,6 +294,9 @@ void Trigger::CheckKeys()
         if (down && !keyWasDown_[i]) pressed = i;
         keyWasDown_[i] = down;
     }
+    bool space = (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0, tab = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+    bool cycle = (space && !spaceWasDown_) || (tab && !tabWasDown_);
+    if ((pressed >= 0 || cycle) && wheel_.holding()) wheel_.Hide(false);   // a wheel left open has the last drag's files: this one starts afresh
     if (pressed >= 0) {
         auto kind = static_cast<WheelKind>(pressed);
         if (!wheel_.open()) wheel_.Show(kind, paths_, Now());
@@ -302,8 +305,7 @@ void Trigger::CheckKeys()
     // Space opens the wheel (Tools first, or Convert for files without tools), Space or Tab again moves to
     // the next one. Windows leaves both alone during a drag, so a wheel that doesn't open never turns the
     // drop into a copy, a move or a shortcut, as Ctrl, Shift and Alt do.
-    bool space = (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0, tab = (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
-    if ((space && !spaceWasDown_) || (tab && !tabWasDown_)) {
+    if (cycle) {
         if (!wheel_.open()) {
             wheel_.Show(WheelKind::Tools, paths_, Now());   // Tools first; files without tools get Convert
         } else wheel_.Next();
