@@ -116,7 +116,7 @@ struct Settings {
     int hotkeyMods = MOD_CONTROL | MOD_ALT, hotkeyKey = 'R';
     wstring outputFolder;      // empty: next to the source file
     bool keepMetadata = true;
-    int jpegQuality = 88, webpQuality = 82;   // conversions
+    int jpegQuality = 100, webpQuality = 100; // conversions: best by default (Compress has its own)
     int compressQuality = 70;                 // the Compress tool's starting point, remembered
     int pdfDpi = 300;                         // PDF pages as pictures
     int theme = 0;                            // 0 as Windows, 1 light, 2 dark

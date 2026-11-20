@@ -6,17 +6,25 @@ namespace rd {
 
 namespace {
 
-constexpr double kW = 540, kPad = 24, kTop = 64, kRowH = 44, kLabelW = 190;
+constexpr double kW = 540, kPad = 24, kTabsY = 58, kTabsH = 30, kTabsW = 220, kTop = 104, kRowH = 50, kLabelW = 190;
 constexpr double kCtlX = kPad + kLabelW, kCtlW = kW - kPad - kCtlX;
 constexpr double kShadow = 26;   // room around the card for its shadow
 
-enum Row { RConvert, RTools, RHotkey, RSave, RFolder, RJpeg, RWebp, RDpi, RMeta, RTheme, RStartup, RExplorer, RCount };
+enum Row { RConvert, RTools, RHotkey, RSave, RFolder, RJpeg, RWebp, RDpi, RMeta, RTheme, RStartup, RExplorer, RSpace, RCount };
 
-const wchar_t* kLabels[RCount] = { L"Convert wheel key", L"Tools wheel key", L"Hotkey for selected files",
+const wchar_t* kLabels[RCount] = { L"Convert wheel", L"Tools wheel", L"Shortcut",
                                    L"Save results", L"Folder", L"JPEG quality", L"WebP quality", L"PDF pages as pictures",
-                                   L"Photo info (EXIF)", L"Look", L"Start with Windows", L"Right-click in Explorer" };
+                                   L"Photo info (EXIF)", L"Theme", L"Start with Windows", L"Right-click menu", L"Open the wheel" };
+// A line under the name saying what it does; null: the name says it.
+const wchar_t* kHints[RCount] = { L"Or hold it while dragging", L"Or hold it while dragging", L"Opens the wheel for selected files",
+                                  nullptr, nullptr, L"Higher: sharper, bigger files", L"Higher: sharper, bigger files",
+                                  L"How sharp each page comes out", L"Date, camera and place in photos", nullptr, nullptr,
+                                  L"“Roda…” on files in Explorer", L"While dragging files" };
+const wchar_t* kTabs[2] = { L"General", L"Advanced" };
+constexpr int kTabHit = 200;   // Hit.row of the tabs; choice is the tab
+constexpr int kMaxRows = 7;    // General with its folder row: the window keeps this height on both tabs
 
-double H() { return kTop + RCount * kRowH + 22; }
+double H() { return kTop + kMaxRows * kRowH + 22; }
 const int kTriggerKeys[3] = { VK_SHIFT, VK_CONTROL, VK_MENU };
 const int kDpis[3] = { 150, 300, 600 };
 
@@ -56,6 +64,15 @@ wstring HotkeyText(const Settings& s)
 }  // namespace
 
 SettingsWindow::SettingsWindow(Settings& s) : s_(s) {}
+
+std::vector<int> SettingsWindow::Rows() const
+{
+    if (tab_ == 1) return { RConvert, RTools, RJpeg, RWebp, RDpi, RMeta };
+    std::vector<int> r = { RSpace, RHotkey, RSave };
+    if (!s_.outputFolder.empty()) r.push_back(RFolder);   // only when results go to one folder
+    for (int x : { RTheme, RStartup, RExplorer }) r.push_back(x);
+    return r;
+}
 
 SettingsWindow::~SettingsWindow()
 {
@@ -109,11 +126,15 @@ SettingsWindow::Hit SettingsWindow::HitTest(double x, double y) const
     x -= kShadow;
     y -= kShadow;
     if (x > kW - 48 && x < kW - 12 && y > 12 && y < 48) { h.row = 100; return h; }   // the close cross
+    if (y >= kTabsY && y < kTabsY + kTabsH && x >= kPad && x < kPad + kTabsW) { h.row = kTabHit; h.choice = int((x - kPad) / (kTabsW / 2)); return h; }
     if (y < kTop || x < kCtlX || x > kCtlX + kCtlW) return h;
-    int row = int((y - kTop) / kRowH);
-    if (row < 0 || row >= RCount) return h;
-    double cy = y - kTop - row * kRowH;
-    if (cy < 6 || cy > kRowH - 6) return h;
+    auto rows = Rows();
+    int i = int((y - kTop) / kRowH);
+    if (i < 0 || i >= int(rows.size())) return h;
+    double cy = y - kTop - i * kRowH;
+    if (cy < 9 || cy > kRowH - 9) return h;
+    int row = rows[size_t(i)];
+    if (row == RSpace) return h;   // only says how; nothing to click
     h.row = row;
     auto ch = Choices(row);
     if (!ch.empty()) h.choice = int((x - kCtlX) / (kCtlW / ch.size()));
@@ -152,6 +173,7 @@ void SettingsWindow::PickFolder()
 void SettingsWindow::Click(const Hit& h, double x)
 {
     if (h.row == 100) { ShowWindow(hwnd_, SW_HIDE); shown_ = false; surf_.Release(); return; }
+    if (h.row == kTabHit) { tab_ = std::clamp(h.choice, 0, 1); capturing_ = false; hover_ = {}; dirty_ = true; RequestFrame(); return; }
     if (h.row < 0) return;
     int c = h.choice;
     int* keys[2] = { &s_.keyConvert, &s_.keyTools };
@@ -261,12 +283,29 @@ void SettingsWindow::Draw()
 
     int* keys[2] = { &s_.keyConvert, &s_.keyTools };
     bool startup = startupOn && startupOn();
-    for (int row = 0; row < RCount; row++) {
-        float y = T + float(kTop + row * kRowH);
-        if (row > 0) rt->DrawLine(D2D1::Point2F(L + kPad, y), D2D1::Point2F(L + W - kPad, y), surf_.Solid(th.sep), 1);
-        bool disabled = row == RFolder && s_.outputFolder.empty();
-        surf_.DrawText(kLabels[row], 12.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(L + kPad, y + 14, kLabelW, 20), disabled ? th.dim : th.text);
-        float cx = L + float(kCtlX), cw = float(kCtlW), cy = y + 8, ch = float(kRowH - 16);
+    // The tabs.
+    {
+        float tx = L + float(kPad), ty = T + float(kTabsY), tw = float(kTabsW / 2), tht = float(kTabsH);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(tx, ty, float(kTabsW), tht), 8, 8), surf_.Solid(th.button));
+        for (int i = 0; i < 2; i++) {
+            float sx = tx + tw * float(i);
+            bool on = i == tab_, hot = hover_.row == kTabHit && hover_.choice == i;
+            if (on) rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(sx + 2, ty + 2, tw - 4, tht - 4), 6, 6), surf_.Solid(th.accent));
+            else if (hot) rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(sx + 2, ty + 2, tw - 4, tht - 4), 6, 6), surf_.Solid(WithAlpha(th.accent, 0.15)));
+            float w = surf_.MeasureText(kTabs[i], 12, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            surf_.DrawText(kTabs[i], 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(sx + (tw - w) / 2, ty + tht / 2 - 8.5f, w + 4, 18), on ? th.accentText : th.text);
+        }
+    }
+    auto rows = Rows();
+    for (size_t i = 0; i < rows.size(); i++) {
+        int row = rows[i];
+        float y = T + float(kTop + double(i) * kRowH);
+        if (i > 0) rt->DrawLine(D2D1::Point2F(L + kPad, y), D2D1::Point2F(L + W - kPad, y), surf_.Solid(th.sep), 1);
+        if (kHints[row]) {
+            surf_.DrawText(kLabels[row], 12.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(L + kPad, y + 8, kLabelW, 20), th.text);
+            surf_.DrawText(kHints[row], 11, DWRITE_FONT_WEIGHT_NORMAL, RectF(L + kPad, y + 26, kLabelW, 18), th.dim);
+        } else surf_.DrawText(kLabels[row], 12.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(L + kPad, y + 16, kLabelW, 20), th.text);
+        float cx = L + float(kCtlX), cw = float(kCtlW), cy = y + 10, ch = float(kRowH - 20);
         auto choices = Choices(row);
         if (!choices.empty()) {
             int selected = 0;
@@ -292,6 +331,8 @@ void SettingsWindow::Draw()
                 float tw = surf_.MeasureText(choices[i], 12, DWRITE_FONT_WEIGHT_SEMI_BOLD);
                 surf_.DrawText(choices[i], 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(sx + (segW - tw) / 2, cy + ch / 2 - 8.5f, tw + 4, 18), on ? th.accentText : th.text);
             }
+        } else if (row == RSpace) {
+            surf_.DrawText(L"Press Space  ·  again to switch wheels", 12.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(cx + 2, cy + ch / 2 - 9, cw, 20), th.text);
         } else if (row == RHotkey) {
             bool hot = hover_.row == row;
             rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(cx, cy, cw, ch), 8, 8), surf_.Solid(th.button));
@@ -299,7 +340,7 @@ void SettingsWindow::Draw()
             wstring t = capturing_ ? L"Press the keys now (Esc: keep the old ones)" : HotkeyText(s_);
             surf_.DrawText(t.c_str(), 12.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(cx + 12, cy + ch / 2 - 9, cw - 20, 20), capturing_ ? th.accent : th.text);
         } else if (row == RFolder) {
-            wstring path = s_.outputFolder.empty() ? L"(next to each file)" : Ellipsize(surf_, s_.outputFolder, 12, DWRITE_FONT_WEIGHT_NORMAL, cw - 108);
+            wstring path = Ellipsize(surf_, s_.outputFolder, 12, DWRITE_FONT_WEIGHT_NORMAL, cw - 108);
             surf_.DrawText(path.c_str(), 12, DWRITE_FONT_WEIGHT_NORMAL, RectF(cx, cy + ch / 2 - 8.5f, cw - 104, 18), th.dim);
             bool hot = hover_.row == row && hover_.choice == 0;
             rt->FillRoundedRectangle(D2D1::RoundedRect(RectF(cx + cw - 92, cy, 92, ch), 8, 8), surf_.Solid(hot ? WithAlpha(th.accent, 0.18) : th.button));

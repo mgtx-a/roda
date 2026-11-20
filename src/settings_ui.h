@@ -1,5 +1,5 @@
-// The Settings window: trigger keys, the hotkey, where results go, quality, photo info, theme and
-// Start with Windows. Every change applies at once and is saved; there is no OK button to forget.
+// The Settings window. General: how to open the wheel (Space), the shortcut, where results go, theme, Start with
+// Windows and the right-click menu. Advanced: the wheel keys, quality, PDF sharpness, photo info. Every change applies at once and is saved; there is no OK button to forget.
 #pragma once
 #include "anim.h"
 #include "gfx.h"
@@ -28,6 +28,7 @@ private:
     static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l);
     LRESULT Handle(UINT m, WPARAM w, LPARAM l);
     Hit HitTest(double x, double y) const;
+    std::vector<int> Rows() const;   // the rows on this tab, top to bottom
     void Click(const Hit& h, double x);
     void Slide(int row, double x);
     void Capture(UINT vk);
@@ -38,6 +39,7 @@ private:
     Surface surf_;
     bool shown_ = false, dirty_ = false, capturing_ = false;
     int dragging_ = -1;
+    int tab_ = 0;                // 0 General, 1 Advanced
     Hit hover_;
     double scale_ = 1;
     RECT frame_{};
