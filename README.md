@@ -15,8 +15,9 @@ Works on Windows 10 and 11. No installing, no admin rights, no account.
 ## Get it
 **[Roda-x64-full.zip](https://github.com/mgtx-a/roda/releases/latest/download/Roda-x64-full.zip)** (about 11 MB).
 Unzip it: you get one **Roda** folder. Open it and run **Roda.exe** (keep the folder together). It does
-everything: photos, documents, spreadsheets, PDFs, audio, video, ZIP / TAR and subtitles. It runs on any
-Windows 10 / 11 PC, Snapdragon (ARM) laptops included (Windows translates it, a little slower).
+everything: photos, documents, spreadsheets, PDFs, audio, video, ZIP / TAR and subtitles. It runs on
+Windows 10 and 11 PCs with an Intel or AMD chip. Snapdragon (ARM) laptops need Windows 11, which runs it
+through its built-in translation (video and audio jobs are a little slower).
 
 Put it anywhere you like, even a USB stick. To remove Roda, just delete it (or the folder). Windows
 SmartScreen may warn that the app is unrecognised because it isn't signed: choose **More info → Run

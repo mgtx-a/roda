@@ -118,8 +118,10 @@ jobs:
           ## Download
           **Roda-x64-full.zip**: unzip it, you get one **Roda** folder. Open it and run **Roda.exe** (keep the
           folder together). It does everything: photos, documents, spreadsheets, PDFs, audio, video, ZIP / TAR
-          and subtitles. It runs on any Windows PC, Snapdragon (ARM) ones included.
-          No installer and no runtime needed (Windows 10 / 11).
+          and subtitles. No installer and no runtime needed.
+
+          Runs on Windows 10 and 11 PCs with an Intel or AMD chip. Snapdragon (ARM) laptops need Windows 11,
+          which runs it through its built-in translation (video and audio jobs are a little slower).
 
           Built by GitHub Actions from commit ${GITHUB_SHA}. Verify with:
           \`gh attestation verify Roda-x64-full.zip --repo ${GITHUB_REPOSITORY}\`
