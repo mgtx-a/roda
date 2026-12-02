@@ -21,6 +21,7 @@ const wchar_t* kHints[RCount] = { L"Or hold it while dragging", L"Or hold it whi
                                   L"How sharp each page comes out", L"Date, camera and place in photos", nullptr, nullptr,
                                   L"“Roda…” on files in Explorer", L"While dragging files" };
 const wchar_t* kTabs[2] = { L"General", L"Advanced" };
+const wchar_t* kThemeNames[kThemes] = { L"As Windows", L"Light", L"Dark", L"Sunset", L"Moss", L"Ocean", L"Peach", L"Ember" };
 constexpr int kTabHit = 200;   // Hit.row of the tabs; choice is the tab
 constexpr int kMaxRows = 7;    // General with its folder row: the window keeps this height on both tabs
 
@@ -35,7 +36,6 @@ std::vector<const wchar_t*> Choices(int row)
         case RSave: return { L"Next to the file", L"In one folder" };
         case RDpi: return { L"150 DPI", L"300 DPI", L"600 DPI" };
         case RMeta: return { L"Keep", L"Remove" };
-        case RTheme: return { L"As Windows", L"Light", L"Dark" };
         case RStartup: case RExplorer: return { L"Off", L"On" };
         default: return {};
     }
@@ -137,7 +137,8 @@ SettingsWindow::Hit SettingsWindow::HitTest(double x, double y) const
     if (row == RSpace) return h;   // only says how; nothing to click
     h.row = row;
     auto ch = Choices(row);
-    if (!ch.empty()) h.choice = int((x - kCtlX) / (kCtlW / ch.size()));
+    if (row == RTheme) h.choice = std::clamp(int((x - kCtlX) / (kCtlW / kThemes)), 0, kThemes - 1);
+    else if (!ch.empty()) h.choice = int((x - kCtlX) / (kCtlW / ch.size()));
     else if (row == RFolder) h.choice = x > kCtlX + kCtlW - 96 ? 0 : -1;
     else h.choice = 0;
     return h;
@@ -195,7 +196,7 @@ void SettingsWindow::Click(const Hit& h, double x)
         case RJpeg: case RWebp: dragging_ = h.row; Slide(h.row, x); SetCapture(hwnd_); break;
         case RDpi: s_.pdfDpi = kDpis[std::clamp(c, 0, 2)]; break;
         case RMeta: s_.keepMetadata = c == 0; break;
-        case RTheme: s_.theme = std::clamp(c, 0, 2); SetThemeOverride(s_.theme); if (onThemeChanged) onThemeChanged(); break;
+        case RTheme: s_.theme = std::clamp(c, 0, kThemes - 1); SetThemeOverride(s_.theme); if (onThemeChanged) onThemeChanged(); break;
         case RStartup: if (setStartup) setStartup(c == 1); break;
         case RExplorer: if (setExplorerMenu) setExplorerMenu(c == 1); break;
     }
@@ -301,9 +302,11 @@ void SettingsWindow::Draw()
         int row = rows[i];
         float y = T + float(kTop + double(i) * kRowH);
         if (i > 0) rt->DrawLine(D2D1::Point2F(L + kPad, y), D2D1::Point2F(L + W - kPad, y), surf_.Solid(th.sep), 1);
-        if (kHints[row]) {
+        const wchar_t* hint = kHints[row];
+        if (row == RTheme) hint = kThemeNames[hover_.row == RTheme ? hover_.choice : std::clamp(s_.theme, 0, kThemes - 1)];   // the one pointed at, or the one chosen
+        if (hint) {
             surf_.DrawText(kLabels[row], 12.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(L + kPad, y + 8, kLabelW, 20), th.text);
-            surf_.DrawText(kHints[row], 11, DWRITE_FONT_WEIGHT_NORMAL, RectF(L + kPad, y + 26, kLabelW, 18), th.dim);
+            surf_.DrawText(hint, 11, DWRITE_FONT_WEIGHT_NORMAL, RectF(L + kPad, y + 26, kLabelW, 18), th.dim);
         } else surf_.DrawText(kLabels[row], 12.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(L + kPad, y + 16, kLabelW, 20), th.text);
         float cx = L + float(kCtlX), cw = float(kCtlW), cy = y + 10, ch = float(kRowH - 20);
         auto choices = Choices(row);
@@ -331,6 +334,28 @@ void SettingsWindow::Draw()
                 float tw = surf_.MeasureText(choices[i], 12, DWRITE_FONT_WEIGHT_SEMI_BOLD);
                 surf_.DrawText(choices[i], 12, DWRITE_FONT_WEIGHT_SEMI_BOLD, RectF(sx + (segW - tw) / 2, cy + ch / 2 - 8.5f, tw + 4, 18), on ? th.accentText : th.text);
             }
+        } else if (row == RTheme) {
+            // A swatch per theme: its background, its accent in the middle; As Windows is half light, half dark.
+            float sw = cw / float(kThemes), my = cy + ch / 2;
+            int keep = ThemeChoice();
+            for (int i = 0; i < kThemes; i++) {
+                D2D1_POINT_2F mc = D2D1::Point2F(cx + sw * (float(i) + 0.5f), my);
+                SetThemeOverride(i == 0 ? 1 : i);
+                Theme a = CurrentTheme();
+                SetThemeOverride(2);
+                Theme dk = CurrentTheme();
+                bool on = i == s_.theme, hot = hover_.row == row && hover_.choice == i;
+                if (on || hot) rt->DrawEllipse(D2D1::Ellipse(mc, 14.5f, 14.5f), surf_.Solid(on ? th.accent : th.sep), on ? 2.0f : 1.5f);
+                rt->FillEllipse(D2D1::Ellipse(mc, 11, 11), surf_.Solid(a.glass | 0xFF000000));
+                if (i == 0) {
+                    rt->PushAxisAlignedClip(RectF(mc.x, mc.y - 12, 12, 24), D2D1_ANTIALIAS_MODE_ALIASED);
+                    rt->FillEllipse(D2D1::Ellipse(mc, 11, 11), surf_.Solid(dk.glass | 0xFF000000));
+                    rt->PopAxisAlignedClip();
+                }
+                rt->DrawEllipse(D2D1::Ellipse(mc, 11, 11), surf_.Solid(th.edge), 1);
+                rt->FillEllipse(D2D1::Ellipse(mc, 4.5f, 4.5f), surf_.Solid(a.accent));
+            }
+            SetThemeOverride(keep);
         } else if (row == RSpace) {
             surf_.DrawText(L"Press Space  ·  again to switch wheels", 12.5f, DWRITE_FONT_WEIGHT_NORMAL, RectF(cx + 2, cy + ch / 2 - 9, cw, 20), th.text);
         } else if (row == RHotkey) {

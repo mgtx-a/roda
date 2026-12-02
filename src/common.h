@@ -94,7 +94,9 @@ void CleanStaleTemp();                          // folders left by Roda processe
 double Scale();                                 // system DPI / 96
 double ScaleAt(POINT p);                        // DPI of the monitor at p / 96
 bool DarkMode();                                // dark: the user's choice, else Windows' (a read-only registry check)
-void SetThemeOverride(int theme);               // 0 as Windows, 1 light, 2 dark
+void SetThemeOverride(int theme);               // 0 as Windows, 1 light, 2 dark, 3.. a palette (ui.cpp)
+int ThemeChoice();
+constexpr int kThemes = 8;                      // As Windows, Light, Dark, Sunset, Moss, Ocean, Peach, Ember
 bool ReducedMotion();                           // "Show animations in Windows" is off
 
 struct Mon {
@@ -119,7 +121,7 @@ struct Settings {
     int jpegQuality = 100, webpQuality = 100; // conversions: best by default (Compress has its own)
     int compressQuality = 70;                 // the Compress tool's starting point, remembered
     int pdfDpi = 300;                         // PDF pages as pictures
-    int theme = 0;                            // 0 as Windows, 1 light, 2 dark
+    int theme = 0;                            // see SetThemeOverride
     bool paused = false;
     bool welcomed = false;
     bool explorerMenuSet = false;             // the Explorer entries were switched on once (the default); now they're the user's to switch off

@@ -9,6 +9,21 @@ const Theme& CurrentTheme()
                               0xFFE8EEF0, 0xFFF3D9D9, 0xFFB3261E, 0xFFE4EAEC, 0.28f };
     static const Theme dark{ 0xF2252A30, 0x30FFFFFF, 0x26FFFFFF, 0xFF2E9E96, 0xFFFFFFFF, 0xFFE8EBEE, 0xFF9AA3AD,
                              0xFF1B1F24, 0xFF4A2A2C, 0xFFF2B8B5, 0xFF343A41, 0.50f };
+    // The palettes (Settings, Theme): glass, edge, sep, accent, accentText, text, dim, hub, hubHot, error, button.
+    static const Theme palettes[] = {
+        // Sunset: coral on pale lemon
+        { 0xF8FFFBDC, 0x2A5A2A20, 0x1F5A2A20, 0xFFDE7272, 0xFF3A1A1A, 0xFF3A2626, 0xFF86605A, 0xFFFFEFC4, 0xFFF6C9C9, 0xFFB3261E, 0xFFFFE3B0, 0.26f },
+        // Moss: lime on deep slate
+        { 0xF4202734, 0x30E0F8C7, 0x26E0F8C7, 0xFFB7D894, 0xFF202734, 0xFFE0F8C7, 0xFF9DAF94, 0xFF1A202B, 0xFF4A2A2C, 0xFFF2B8B5, 0xFF36415A, 0.50f },
+        // Ocean: teal on midnight
+        { 0xF4071B2B, 0x30B9E4E8, 0x26B9E4E8, 0xFF1A90A2, 0xFFFFFFFF, 0xFFEEEEEE, 0xFF8FB9BE, 0xFF04121D, 0xFF4A2A2C, 0xFFF2B8B5, 0xFF12364A, 0.50f },
+        // Peach: sea green on cream
+        { 0xF8FFEFD2, 0x2A3A3020, 0x1F3A3020, 0xFF6AB0AF, 0xFF12302F, 0xFF2E3A3A, 0xFF6E7670, 0xFFFFF2A5, 0xFFF5C8BE, 0xFFB3261E, 0xFFF8DDB2, 0.26f },
+        // Ember: orange on linen
+        { 0xF8EFE8DD, 0x24303841, 0x1A303841, 0xFFFF5722, 0xFF241008, 0xFF303841, 0xFF66707A, 0xFFE2EEEE, 0xFFF6D2C4, 0xFFB3261E, 0xFFE2DACB, 0.28f },
+    };
+    int t = ThemeChoice();
+    if (t >= 3 && t < 3 + int(std::size(palettes))) return palettes[t - 3];
     return DarkMode() ? dark : light;
 }
 

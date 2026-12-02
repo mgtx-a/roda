@@ -248,6 +248,7 @@ double ScaleAt(POINT p)
 
 static int g_theme = 0;
 void SetThemeOverride(int theme) { g_theme = theme; }
+int ThemeChoice() { return g_theme; }
 
 bool DarkMode()
 {
@@ -530,7 +531,7 @@ Settings Settings::Load()
     s.webpQuality = std::clamp(ParseInt(j, "webpQuality", s.webpQuality), 1, 100);
     s.compressQuality = std::clamp(ParseInt(j, "compressQuality", s.compressQuality), 1, 100);
     s.pdfDpi = std::clamp(ParseInt(j, "pdfDpi", s.pdfDpi), 36, 1200);
-    s.theme = std::clamp(ParseInt(j, "theme", s.theme), 0, 2);
+    s.theme = std::clamp(ParseInt(j, "theme", s.theme), 0, kThemes - 1);
     s.paused = ParseBool(j, "paused", s.paused);
     s.welcomed = ParseBool(j, "welcomed", s.welcomed);
     s.explorerMenuSet = ParseBool(j, "explorerMenuSet", s.explorerMenuSet);
