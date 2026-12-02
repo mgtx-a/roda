@@ -1,6 +1,6 @@
-# Builds Roda.exe (x64 and ARM64) on GitHub's own machines from the public source.
+# Builds Roda (x64) on GitHub's own machines from the public source.
 # Every push to main is built as a check; pushing a tag like v0.1.0 also publishes a release
-# with both exes, their SHA-256 sums and build provenance attestations.
+# with one download, Roda-x64-full.zip, its SHA-256 sum and a build provenance attestation.
 name: Build
 
 on:
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, arm64]
+        arch: [x64]
     steps:
       - uses: actions/checkout@v7
 
@@ -67,22 +67,21 @@ jobs:
       - name: Build
         env:
           ZIG: zig
-        run: ./build.sh out all
+        run: ./build.sh out x64
 
       - name: Test recorded tutorial
         run: |
           zig c++ -std=c++20 -target x86_64-windows-gnu -Ithird_party/libwebp-1.5.0/src -Wl,--gc-sections tests/tutorial_clip_test.cpp $(cat out/obj/x64/tp.list) -o out/tutorial_clip_test.exe
-          ./out/tutorial_clip_test.exe out/x64/Roda.exe out/arm64/Roda.exe
+          ./out/tutorial_clip_test.exe out/x64/Roda.exe
 
       - name: Test (CLI conversions over tests/corpus)
         run: bash tests/run_tests.sh out/x64/Roda.exe
 
-      - name: Package (Lite exe, Full zip) and checksum
+      - name: Package (the Full zip) and checksum
         id: sum
         run: |
           mkdir -p dist
-          for arch in x64 arm64; do
-            cp out/$arch/Roda.exe dist/Roda-$arch.exe
+          for arch in x64; do
             # Full: one Roda folder, so unzipping doesn't scatter files. In it only what's needed: the exe,
             # the engines (PDFium, FFmpeg), and the licences they must ship with (THIRD_PARTY.md among them).
             full=staging/Roda-$arch/Roda
@@ -116,41 +115,14 @@ jobs:
           SUMS: ${{ steps.sum.outputs.sums }}
         run: |
           cat > notes.md <<EOF
-          ## Which file do I download?
-
-          | | **Full** (recommended) | **Lite** |
-          |---|---|---|
-          | Most PCs (Intel / AMD) | **Roda-x64-full.zip** | **Roda-x64.exe** |
-          | Windows on ARM (Snapdragon) | **Roda-arm64-full.zip** | **Roda-arm64.exe** |
-          | How to start | Unzip it: you get one **Roda** folder. Open it and run **Roda.exe** (keep the folder together) | One file: just run it |
-          | Size | about 11 MB | about 3 MB |
-          | Photos, documents, spreadsheets, ZIP / TAR, subtitles | ✅ | ✅ |
-          | **PDFs** (to Word, sign, merge, remove pages…) | ✅ | ❌ |
-          | **Audio** (MP3, WAV, FLAC…) | ✅ | ❌ |
-          | **Video** (MP4, trim, GIF…) | ✅ | ❌ |
-
-          ## x64 or ARM?
-          It depends on the chip inside your PC. **Almost all Windows PCs are x64**; pick ARM only if you're sure.
-
-          - **x64**: PCs with an **Intel** or **AMD** chip. Most desktops and laptops, for example any PC with an
-            Intel Core i3 / i5 / i7, Core Ultra, Pentium or Celeron, or an AMD Ryzen or Athlon chip.
-          - **ARM**: newer thin laptops with a **Qualcomm Snapdragon** or **Microsoft SQ** chip, for example
-            Copilot+ PCs with Snapdragon X Plus or X Elite, Surface Pro X, and Surface Pro 11 or Surface Laptop 7
-            with Snapdragon.
-
-          **Check your own PC** (takes 10 seconds):
-          1. Press **Windows key + I** to open Settings.
-          2. Go to **System → About** (at the bottom of the list).
-          3. Under **Device specifications**, look at two lines:
-             - **Processor**: *Intel* or *AMD* means x64. *Snapdragon* or *Microsoft SQ* means ARM.
-             - **System type**: *x64-based processor* means x64. *ARM-based processor* means ARM.
-
-          Picked the wrong one? Nothing breaks. On an ARM PC the x64 version still runs (Windows translates it,
-          a little slower). On an x64 PC the ARM version just won't start: download the x64 one instead.
+          ## Download
+          **Roda-x64-full.zip**: unzip it, you get one **Roda** folder. Open it and run **Roda.exe** (keep the
+          folder together). It does everything: photos, documents, spreadsheets, PDFs, audio, video, ZIP / TAR
+          and subtitles. It runs on any Windows PC, Snapdragon (ARM) ones included.
           No installer and no runtime needed (Windows 10 / 11).
 
           Built by GitHub Actions from commit ${GITHUB_SHA}. Verify with:
-          \`gh attestation verify Roda-x64.exe --repo ${GITHUB_REPOSITORY}\`
+          \`gh attestation verify Roda-x64-full.zip --repo ${GITHUB_REPOSITORY}\`
 
           SHA-256:
           \`\`\`

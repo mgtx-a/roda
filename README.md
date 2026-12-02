@@ -13,39 +13,10 @@ Works on Windows 10 and 11. No installing, no admin rights, no account.
 *The wheel for a photo. Left: Tools. Right: Convert, one press of Tab away.*
 
 ## Get it
-Download it from the [latest release](https://github.com/mgtx-a/roda/releases/latest).
-
-### Which file do I download?
-
-| | **Full** (recommended) | **Lite** |
-|---|---|---|
-| Most PCs (Intel / AMD) | **[Roda-x64-full.zip](https://github.com/mgtx-a/roda/releases/latest/download/Roda-x64-full.zip)** | **[Roda-x64.exe](https://github.com/mgtx-a/roda/releases/latest/download/Roda-x64.exe)** |
-| Windows on ARM (Snapdragon) | **[Roda-arm64-full.zip](https://github.com/mgtx-a/roda/releases/latest/download/Roda-arm64-full.zip)** | **[Roda-arm64.exe](https://github.com/mgtx-a/roda/releases/latest/download/Roda-arm64.exe)** |
-| How to start | Unzip it: you get one **Roda** folder. Open it and run **Roda.exe** (keep the folder together) | One file: just run it |
-| Size | about 11 MB | about 3 MB |
-| Photos, documents, spreadsheets, ZIP / TAR, subtitles | ✅ | ✅ |
-| **PDFs** (to Word, sign, merge, remove pages…) | ✅ | ❌ |
-| **Audio** (MP3, WAV, FLAC…) | ✅ | ❌ |
-| **Video** (MP4, trim, GIF…) | ✅ | ❌ |
-
-### x64 or ARM?
-It depends on the chip inside your PC. **Almost all Windows PCs are x64**; pick ARM only if you're sure.
-
-- **x64**: PCs with an **Intel** or **AMD** chip. Most desktops and laptops, for example any PC with an
-  Intel Core i3 / i5 / i7, Core Ultra, Pentium or Celeron, or an AMD Ryzen or Athlon chip.
-- **ARM**: newer thin laptops with a **Qualcomm Snapdragon** or **Microsoft SQ** chip, for example
-  Copilot+ PCs with Snapdragon X Plus or X Elite, Surface Pro X, and Surface Pro 11 or Surface Laptop 7
-  with Snapdragon.
-
-**Check your own PC** (takes 10 seconds):
-1. Press **Windows key + I** to open Settings.
-2. Go to **System → About** (at the bottom of the list).
-3. Under **Device specifications**, look at two lines:
-   - **Processor**: *Intel* or *AMD* means x64. *Snapdragon* or *Microsoft SQ* means ARM.
-   - **System type**: *x64-based processor* means x64. *ARM-based processor* means ARM.
-
-Picked the wrong one? Nothing breaks. On an ARM PC the x64 version still runs (Windows translates it,
-a little slower). On an x64 PC the ARM version just won't start: download the x64 one instead.
+**[Roda-x64-full.zip](https://github.com/mgtx-a/roda/releases/latest/download/Roda-x64-full.zip)** (about 11 MB).
+Unzip it: you get one **Roda** folder. Open it and run **Roda.exe** (keep the folder together). It does
+everything: photos, documents, spreadsheets, PDFs, audio, video, ZIP / TAR and subtitles. It runs on any
+Windows 10 / 11 PC, Snapdragon (ARM) laptops included (Windows translates it, a little slower).
 
 Put it anywhere you like, even a USB stick. To remove Roda, just delete it (or the folder). Windows
 SmartScreen may warn that the app is unrecognised because it isn't signed: choose **More info → Run
@@ -86,8 +57,7 @@ there is no practice task to finish and none of your files is opened or converte
 Use **Pause**, **Replay**, or click the progress bar to revisit a moment. Space pauses or plays the
 guide, Left/Right skip three seconds, and Esc or **Done** closes it. It starts paused when Windows'
 reduced-motion setting is on. Watch again from the tray menu's **Take the tour**.
-The guide is bundled in the exe and plays offline in both editions without a video player or media
-engine. Its PDF example uses Full; Lite follows the same gestures for its supported file types.
+The guide is bundled in the exe and plays offline, without a video player or media engine.
 
 Space is safe: if the wheel doesn't open, the file just drops back where it was. (Shift and Ctrl
 still open the Convert and Tools wheels too, but Windows also uses them while you drag: a drop with
